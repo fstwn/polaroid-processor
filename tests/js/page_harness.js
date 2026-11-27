@@ -2,8 +2,10 @@
 // with a small DOM stub, plays a scenario against canned server answers and prints the result as one JSON line.
 // Usage: node page_harness.js <path to app.js> <scenario>
 // The stub is only as big as the scenarios need: elements with value, children and a class list, a textarea that
-// turns \r\n into \n as a browser does, a <select> (#s-profile) that keeps a value only when an option has it, and a
-// fetch that records the settings POST bodies and answers from the scenario's `settings` / `profiles`.
+// turns \r\n into \n as a browser does, a <select> (#s-profile) that keeps a value only when an option has it, a
+// fetch that records the settings POST bodies and answers from the scenario's `settings` / `profiles` (or refuses a
+// save with `refuse`), iframes with a window of their own that records what is posted to it, window listeners the
+// scenario can fire, and a history that only records (a scenario delivers the popstate itself).
 "use strict";
 const fs = require("fs");
 const vm = require("vm");
@@ -21,9 +23,10 @@ function fakeEl(id, tag) {
     checked: false, disabled: false, hidden: false, className: "", style: {}, title: "", children: [], attrs: {},
     classList: { toggle(c, on) { if (on === undefined ? !cls.has(c) : on) cls.add(c); else cls.delete(c); }, add(c) { cls.add(c); },
                  remove(c) { cls.delete(c); }, contains(c) { return cls.has(c); } },
-    addEventListener() {}, appendChild(c) { e.children.push(c); }, setAttribute(k, v) { e.attrs[k] = v; },
-    querySelector() { return null; }, querySelectorAll() { return []; }, focus() {}, remove() {},
-    append(...cs) { for (const c of cs) e.children.push(c); },
+    addEventListener() {}, appendChild(c) { e.append(c); }, setAttribute(k, v) { e.attrs[k] = v; },
+    querySelector() { return null; }, querySelectorAll() { return []; }, focus() {},
+    append(...cs) { for (const c of cs) { if (c && typeof c === "object") c.parent = e; e.children.push(c); } },
+    remove() { if (e.parent) e.parent.children = e.parent.children.filter((c) => c !== e); e.parent = null; },
   };
   let text = "", v = "";
   Object.defineProperty(e, "textContent", { get() { return text; }, set(x) { text = String(x); e.children = []; } });
@@ -39,14 +42,15 @@ function fakeEl(id, tag) {
 }
 const document = {
   getElementById(id) {
-    if (!els.has(id)) {
-      const e = fakeEl(id);
-      if (id === "fixframe") e.contentWindow = { location: { replace(u) { opened.push(u); } } };      // the fix page's frame
-      els.set(id, e);
-    }
+    if (!els.has(id)) els.set(id, fakeEl(id));
     return els.get(id);
   },
-  createElement(t) { return fakeEl("_" + t, t); }, querySelector() { return null; }, querySelectorAll() { return []; },
+  createElement(t) {
+    const e = fakeEl("_" + t, t);
+    if (t === "iframe") e.contentWindow = { posted: [], postMessage(m) { this.posted.push(m.type); } };
+    return e;
+  },
+  querySelector() { return null; }, querySelectorAll() { return []; },
   addEventListener() {}, body: fakeEl("body"), title: "",
 };
 
@@ -119,11 +123,12 @@ SCENARIOS.cards = {
       const meta = find(card, "meta"), tags = find(meta, "tags"), warns = find(meta, "warns");
       out.cards[scan.key] = { cls: card.className, tags: tags.children.map(text), warns: warns ? warns.children.map(text) : [],
                               img: text(find(card, "img")) };
-      opened.length = 0;
+      await h.call("closeFix()");
       h.el("msg").textContent = "";
       h.el("fixview").hidden = true;
       await h.call(`openScan(${JSON.stringify(scan)})`);
-      out.opened[scan.key] = { url: opened[0] || null, shown: !h.el("fixview").hidden, msg: h.el("msg").textContent };
+      const frame = h.frames()[0];
+      out.opened[scan.key] = { url: frame ? frame.src : null, shown: !h.el("fixview").hidden, msg: h.el("msg").textContent };
     }
     return out;
   },
@@ -179,19 +184,134 @@ SCENARIOS.scale_error = {
   },
 };
 
-const sent = [], opened = [];
+// the fix page's frame: a new one per open, gone on close; Back and the page's messages
+SCENARIOS.fix_frames = {
+  settings: BASE,
+  async run(h) {
+    const scan = (k) => JSON.stringify({ key: k, status: "ok", size_px: [1, 1] });
+    const seen = new Set();
+    const state = () => {
+      const f = h.frames();
+      const out = { shown: !h.el("fixview").hidden, frames: f.map((x) => x.src), fresh: f.every((x) => !seen.has(x)),
+                    backs: h.history.backs, entry: !!(h.history.state && h.history.state.fix) };
+      f.forEach((x) => seen.add(x));
+      return out;
+    };
+    const open = (k) => h.call(`openScan(${scan(k)})`);
+    const say = (type, frame) => h.fire("message", { data: { type }, source: frame.contentWindow });
+    h.el("fixview").hidden = true;
+    const out = { opens: [] };
+    for (const [k, type] of [["a b.tif", "fix-close"], ["b.tif", "fix-saved"], ["c.tif", "fix-close"], ["a b.tif", "fix-saved"]]) {
+      open(k);
+      const opened = state();
+      say(type, h.frames()[0]);
+      const closed = state();
+      h.popstate();                                    // our own history.back() arrives
+      out.opens.push({ opened, closed, after: state() });
+    }
+    open("a b.tif");                                   // fast: the next card before the Back of the close arrived
+    const old = h.frames()[0];
+    say("fix-close", old);
+    open("b.tif");
+    h.popstate();
+    out.fast = state();
+    const frame = h.frames()[0];
+    say("fix-close", old);                             // a late message of the removed page
+    out.late = state();
+    h.popstate();                                      // browser Back: the page is asked
+    out.asked = frame.contentWindow.posted.slice();
+    say("fix-stay", frame);
+    out.stayed = state();
+    h.popstate();                                      // Back with unsaved edits: the page says it is asking
+    say("fix-asking", frame);
+    await new Promise((r) => setTimeout(r, 1700));      // the user takes longer than the fallback
+    out.asking = state();
+    h.popstate();                                      // a second Back while the question is open
+    say("fix-asking", frame);
+    out.again = state();
+    out.asked_twice = frame.contentWindow.posted.length;
+    let pushes = 0;
+    const push = h.history.pushState;
+    h.history.pushState = function (s) { pushes += 1; this.state = s; };
+    say("fix-stay", frame);                            // "Stay": the entry is there already
+    out.pushes_on_stay = pushes;
+    h.history.pushState = push;
+    say("fix-close", frame);                           // "Leave"
+    out.left = state();
+    h.popstate();
+    open("c.tif");
+    h.popstate();                                      // Back with a page that does not answer
+    await new Promise((r) => setTimeout(r, 1700));
+    out.silent = state();
+    h.popstate();
+    let opens = 0;                                     // a double click on a card
+    const record = h.history.pushState;
+    h.history.pushState = function (s) { opens += 1; this.state = s; };
+    open("b.tif");
+    const first = h.frames()[0];
+    open("b.tif");
+    out.double = { frames: h.frames().length, same: h.frames()[0] === first, entries: opens };
+    h.history.pushState = record;
+    return out;
+  },
+};
+
+// Save closes the settings panel and keeps its message through the poller; a refused save; Close
+SCENARIOS.settings_save = {
+  settings: BASE,
+  async run(h) {
+    const panel = () => ({ hidden: h.el("settings").hidden, msg: h.el("msg").textContent, posts: h.posts(),
+                           margin: h.el("s-margin_mm").value, title_error: h.el("e-title").textContent });
+    const open = async () => { h.el("settings").hidden = true; h.call("toggleSettings()"); await h.settle(); };
+    await h.settle();                                  // the page's own start is done
+    h.call('S.view = "project"');
+    const out = {};
+    await open();
+    h.el("s-margin_mm").value = "0.2";
+    await h.call("saveSettings()");
+    await h.settle();
+    out.saved = panel();
+    await h.call("tick()");                            // a later poll
+    out.polled = panel().msg;
+    h.call("holdUntil = 0");                           // the hold has run out
+    await h.call("tick()");
+    out.expired = panel().msg;
+    await open();
+    this.refuse = { error: "title: too long", fields: { title: "too long" } };
+    h.el("m-title").value = "x";
+    await h.call("saveSettings()");
+    out.refused = panel();
+    this.refuse = null;
+    h.el("s-margin_mm").value = "0.7";                 // edited, then Close: dropped, nothing sent
+    h.el("s-close").onclick();
+    out.closed = panel();
+    await open();
+    out.reopened = panel();
+    h.call('S.view = "home"; clearTimeout(S.timer)');  // stop the poller
+    return out;
+  },
+};
+
+const sent = [], listeners = {};
+const history = { state: null, backs: 0, replaceState() {}, pushState(s) { this.state = s; }, back() { this.backs += 1; } };
 let scenario = null;
 async function fetch(path, opt) {
   if (opt && opt.method === "POST" && path === "/api/project/settings") sent.push(JSON.parse(opt.body));
-  const body = path === "/api/project/settings" ? { settings: scenario.settings, profiles: scenario.profiles, running: false, locked_by: null }
+  if (opt && opt.method === "POST" && path === "/api/project/settings" && scenario.refuse) {
+    return { ok: false, status: 400, statusText: "Bad Request", json: async () => scenario.refuse };
+  }
+  const counts = { ok: 0, needs_review: 0, failed: 0, detected: 0, pending: 0, exported: 0, total: 0, to_export: 0, to_retag: 0, to_headers: 0 };
+  const body = path === "/api/project/progress" ? { rev: "1", counts, run: null, previews_pending: 0, lock: null, can_run: true, scale_error: null }
+    : path === "/api/project/scans" ? { rev: "1", counts, scans: [] }
+    : path === "/api/project/settings" ? { settings: scenario.settings, profiles: scenario.profiles, running: false, locked_by: null }
     : path === "/api/project/metadata/preview" ? { scan: null, errors: {} }
     : path === "/api/project" ? { project: null } : path === "/api/home" ? { projects: [], recent_inputs: [], current: null } : {};
   return { ok: true, status: 200, json: async () => body };
 }
 const search = (SCENARIOS[process.argv[3]] || {}).search || "";
 const ctx = vm.createContext({
-  document, window: { addEventListener() {}, location: { search, pathname: "/" } },
-  location: { search, pathname: "/" }, history: { replaceState() {}, pushState() {} },
+  document, window: { addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); }, location: { search, pathname: "/" } },
+  location: { search, pathname: "/" }, history,
   URLSearchParams, fetch, setTimeout, clearTimeout, setInterval() { return 0; }, clearInterval() {}, console,
   requestAnimationFrame() {}, getComputedStyle() { return {}; }, navigator: {}, EventSource: function () {},
 });
@@ -204,6 +324,12 @@ const helpers = {
   el: (id) => document.getElementById(id),
   classes: (id) => classes.get(id),
   lastPost: () => sent[sent.length - 1],
+  posts: () => sent.length,
+  history,
+  frames: () => document.getElementById("fixview").children.filter((c) => c.tag === "iframe"),
+  fire: (type, ev) => { for (const fn of listeners[type] || []) fn(ev); },
+  popstate: () => { history.state = null; for (const fn of listeners.popstate || []) fn({}); },
+  settle: () => new Promise((r) => setTimeout(r, 20)),
 };
 const input = process.argv[4] ? JSON.parse(process.argv[4]) : undefined;
 scenario.run(helpers, input).then((out) => console.log(JSON.stringify(out)), (e) => { console.error("harness error:", e); process.exit(1); });

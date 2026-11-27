@@ -64,12 +64,15 @@ class FakeImage {
   set src(v) { this._src = v; setTimeout(() => { this.complete = true; this.naturalWidth = 10; if (this.onload) this.onload(); }, 0); }
   get src() { return this._src; }
 }
+const winListeners = {};
 const win = {
-  addEventListener() {}, devicePixelRatio: 1, innerWidth: 1280, innerHeight: 800, matchMedia: () => ({ matches: !!spec.narrow }),
+  addEventListener(type, fn) { (winListeners[type] = winListeners[type] || []).push(fn); },
+  fire(type, ev) { for (const fn of winListeners[type] || []) fn(ev || {}); }, devicePixelRatio: 1, innerWidth: 1280, innerHeight: 800, matchMedia: () => ({ matches: !!spec.narrow }),
   POLAROID_API: spec.api || "/api", POLAROID_EMBED: !!spec.embed, parent: { postMessage(m) { posted.push(m); } },
 };
+const loc = { hash: spec.hash ? "#" + spec.hash : "", origin: "http://x" };
 const ctx = vm.createContext({
-  document, window: win, location: { hash: spec.hash ? "#" + spec.hash : "", origin: "http://x" }, fetch, Image: FakeImage, setTimeout, clearTimeout,
+  document, window: win, location: loc, history: { replaceState(state, title, url) { loc.hash = url; } }, fetch, Image: FakeImage, setTimeout, clearTimeout,
   console, Math, JSON, Object, Array, Number, String, Promise, Set, Map, Error, encodeURIComponent, decodeURIComponent, isFinite, parseFloat, Date,
 });
 vm.runInContext(script, ctx, { filename: "review.js" });

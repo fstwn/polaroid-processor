@@ -52,12 +52,17 @@ class Store:
         with self._lock:
             return list(self._load().get("projects", []))
 
+    def known_input(self, output: str) -> Optional[str]:
+        """The input folder stored for the project with this output folder."""
+        return next((p.get("input") for p in self.projects() if same_path(p["output"], output)), None)
+
     def touch_project(self, input_dir: Optional[str], output: str) -> None:
+        """Put a project at the top of the list. Without an ``input_dir`` the stored one is kept."""
         with self._lock:
             data = self._load()
             old = [p for p in data.get("projects", []) if same_path(p["output"], output)]
             rest = [p for p in data.get("projects", []) if not same_path(p["output"], output)]
-            entry = {"input": input_dir, "output": output, "opened_at": now()}
+            entry = {"input": input_dir or (old[0].get("input") if old else None), "output": output, "opened_at": now()}
             if old and old[0].get("settings"):
                 entry["settings"] = old[0]["settings"]       # kept until the project has a manifest of its own
             data["projects"] = ([entry] + rest)[:MAX_PROJECTS]

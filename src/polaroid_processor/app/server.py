@@ -137,6 +137,10 @@ class AppState:
             if m is None:
                 raise api.UsageError(f"no {Path(output) / 'polaroid-manifest.json'}: not an output folder of this tool")
             input_dir = input_folder_of(m)
+            # a run cancelled early leaves a manifest that names no input: the folder the project was opened with stands
+            # in. Scans from several folders also give None, and stay so.
+            if not any(e.get("input") for _, e in m.items()):
+                input_dir = self.store.known_input(output)
             if input_dir and not Path(input_dir).is_dir():
                 input_dir = None
         return input_dir, str(Path(output))

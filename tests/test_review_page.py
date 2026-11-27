@@ -601,3 +601,70 @@ def test_an_arrow_key_at_fine_tune_and_a_drag_count_as_a_fine_tuned_corner():
       const before = JSON.stringify(S.cur.quad); await choose("go");
       return {was, nudged, dragged, unchanged: JSON.stringify(S.cur.quad) === before};"""]})
     assert out["results"][0] == {"was": True, "nudged": {"rect": False, "moved": 1}, "dragged": False, "unchanged": True}
+
+
+# --------------------------------------------------------------------------- the address names another scan
+def test_a_hash_change_opens_the_named_scan_and_asks_first_with_unsaved_edits():
+    wait = "await new Promise((r) => setTimeout(r, 30));"
+    go = lambda key: f'location.hash = "#{key}"; window.fire("hashchange"); {wait}'
+    at = 'return {name: S.cur.rec.key, asking: $("discard").style.display === "flex", dirty: isDirty()};'
+    tiles = {"GET /api/scans/b%20c.tif/tiles": {"body": specs("b c.tif")}}      # asked for by its encoded name
+    out = run({"routes": routes(detected("a.tif"), detected("b c.tif"), detected("d.tif"), extra=tiles), "hash": "a.tif", "steps": [
+        at,
+        go("b%20c.tif") + at,                                                       # clean: opens at once
+        go("nothing.tif") + at,                                                     # not in the list: stays
+        "S.cur.quad[0] = [150, 100]; " + go("d.tif") + at,                          # unsaved edits: asks
+        f'$("d-stay").click(); {wait} ' + at,
+        go("a.tif") + f'$("d-leave").click(); {wait} ' + at,
+    ]})
+    r = out["results"]
+    assert r[0]["name"] == "a.tif"
+    assert r[1] == r[2] == {"name": "b c.tif", "asking": False, "dirty": False}
+    assert r[3] == {"name": "b c.tif", "asking": True, "dirty": True}
+    assert r[4] == {"name": "b c.tif", "asking": False, "dirty": True}
+    assert r[5] == {"name": "a.tif", "asking": False, "dirty": False}
+
+
+def test_the_address_names_the_shown_scan_again_when_a_hash_change_loads_nothing():
+    wait = "await new Promise((r) => setTimeout(r, 30));"
+    go = lambda key: f'location.hash = "#{key}"; window.fire("hashchange"); {wait}'
+    at = "return [S.cur.rec.key, location.hash];"
+    tiles = {"GET /api/scans/b%20c.tif/tiles": {"body": specs("b c.tif")}}
+    out = run({"routes": routes(detected("b c.tif"), detected("d.tif"), extra=tiles), "hash": "b%20c.tif", "steps": [
+        "S.busy = true; " + go("d.tif") + "S.busy = false; " + at,                          # a save runs
+        "S.cur.quad[0] = [150, 100]; " + go("d.tif") + f'$("d-stay").click(); {wait} ' + at,    # "Stay"
+        go("%") + at,                                                                       # cannot be decoded
+    ]})
+    assert out["results"][:2] == [["b c.tif", "#b%20c.tif"]] * 2
+    assert out["results"][2][0] == "b c.tif"
+
+
+def test_an_address_that_cannot_be_decoded_opens_the_first_scan():
+    out = run({"routes": routes(detected("a.tif"), detected("d.tif")), "hash": "%", "steps": ["return S.cur.rec.key;"]})
+    assert out["results"] == ["a.tif"]
+
+
+# --------------------------------------------------------------------------- Back in the app with the fix page open
+def test_back_in_the_app_is_answered_at_once_when_the_page_has_to_ask():
+    """The app closes a page that does not answer within 1.5 s, so the page says "asking" before the question about
+    unsaved edits; "Stay" keeps the edits, "Leave" closes. A clean page just closes."""
+    wait = "await new Promise((r) => setTimeout(r, 30));"
+    back = f'window.fire("message", {{origin: location.origin, data: {{type: "request-close"}}}}); {wait}'
+    at = 'return {asking: $("discard").style.display === "flex", dirty: isDirty()};'
+    drag = "S.cur.quad[0] = [150, 100]; "
+    out = run({"routes": routes(detected()), "hash": "p0.tif", "embed": True, "steps": [
+        drag + back + at,
+        f'$("d-stay").click(); {wait} ' + at,
+        back + f'$("d-leave").click(); {wait} ' + at,
+    ]})
+    assert out["results"] == [{"asking": True, "dirty": True}, {"asking": False, "dirty": True}, {"asking": False, "dirty": False}]
+    assert [m["type"] for m in out["posted"]] == ["fix-asking", "fix-stay", "fix-asking", "fix-close"]
+    waiting = run({"routes": routes(detected()), "hash": "p0.tif", "embed": True, "steps": [drag + back + at]})
+    assert [m["type"] for m in waiting["posted"]] == ["fix-asking"]      # sent while the question is still open
+    # a second Back while the question is open: one question, one answer for both
+    twice = run({"routes": routes(detected()), "hash": "p0.tif", "embed": True, "steps": [
+        drag + back + back + at, f'$("d-stay").click(); {wait} ' + at]})
+    assert twice["results"] == [{"asking": True, "dirty": True}, {"asking": False, "dirty": True}]
+    assert [m["type"] for m in twice["posted"]] == ["fix-asking", "fix-asking", "fix-stay", "fix-stay"]
+    clean = run({"routes": routes(detected()), "hash": "p0.tif", "embed": True, "steps": [back + at]})
+    assert [m["type"] for m in clean["posted"]] == ["fix-close"]

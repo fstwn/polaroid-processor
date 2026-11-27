@@ -1,5 +1,6 @@
 """The app's page code (``app/static/app.js``) run for real in Node, against a small DOM stub (``tests/js/page_harness.js``):
-what the settings panel sends on a save, and the scanner profile dropdown. Skipped without ``node`` on the PATH."""
+what the settings panel sends on a save and what a save does to the panel, the scanner profile dropdown, the grid cards
+and the fix page's frame. Skipped without ``node`` on the PATH."""
 import json
 import shutil
 import subprocess
@@ -157,3 +158,38 @@ def test_to_review_shows_needs_review_and_failed_and_needs_review_still_hides_fa
     clean = run_page("filters", {"scans": [card("a.tif", "ok")], "clicks": {"failed": 4}})
     assert clean["start"]["shown"] == [] and clean["start"]["empty"] == "Nothing to review."
     assert clean["failed"]["empty"] == "No scans with this status."
+
+
+# --------------------------------------------------------------------------- the fix page's frame
+def test_every_open_makes_a_new_fix_frame_and_every_close_removes_it():
+    """One long-lived frame was taken back to an earlier scan by the history.back() of a close, and the next open then
+    showed that scan. The traversal itself is not modelled here."""
+    out = run_page("fix_frames")
+    urls = ["/fix#a%20b.tif", "/fix#b.tif", "/fix#c.tif", "/fix#a%20b.tif"]
+    for i, (step, url) in enumerate(zip(out["opens"], urls)):
+        assert step["opened"] == {"shown": True, "frames": [url], "fresh": True, "backs": i, "entry": True}
+        assert step["closed"]["shown"] is False and step["closed"]["frames"] == [] and step["closed"]["backs"] == i + 1
+        assert step["after"]["shown"] is False and step["after"]["frames"] == []
+    assert out["fast"]["frames"] == ["/fix#b.tif"] and out["fast"]["shown"] and out["fast"]["entry"]      # Back still has an entry
+    assert out["late"]["frames"] == ["/fix#b.tif"] and out["late"]["shown"]
+    assert out["asked"] == ["request-close"]
+    assert out["stayed"]["frames"] == ["/fix#b.tif"] and out["stayed"]["entry"]
+    # a page that says it is asking is waited for, and Back has an entry again while the question is open
+    for k in ("asking", "again"):
+        assert out[k]["frames"] == ["/fix#b.tif"] and out[k]["shown"] and out[k]["entry"]
+    assert out["asked_twice"] == 3 and out["pushes_on_stay"] == 0      # three request-close in all, no second entry
+    assert out["left"]["frames"] == [] and not out["left"]["shown"] and out["left"]["backs"] == out["asking"]["backs"] + 1
+    assert out["silent"]["frames"] == [] and not out["silent"]["shown"]                                    # the 1.5 s fallback
+    assert out["double"] == {"frames": 1, "same": True, "entries": 1}
+
+
+# --------------------------------------------------------------------------- Save closes the settings panel
+def test_save_closes_the_panel_a_refused_save_keeps_it_and_close_drops_edits():
+    out = run_page("settings_save")
+    saved = "Settings saved. They apply to the next run."
+    assert out["saved"]["hidden"] is True and out["saved"]["msg"] == saved and out["saved"]["posts"] == 1
+    assert out["polled"] == saved and out["expired"] == ""
+    assert out["refused"]["hidden"] is False and out["refused"]["title_error"] == "too long"
+    assert out["refused"]["msg"] == "Settings not saved: title: too long"
+    assert out["closed"]["hidden"] is True and out["closed"]["posts"] == 2                                # Close sends nothing
+    assert out["reopened"]["hidden"] is False and out["reopened"]["margin"] == "0.1"                      # the stored value again

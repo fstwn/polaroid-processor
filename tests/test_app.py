@@ -345,6 +345,77 @@ def test_close_and_reopen_during_a_run(app, src, tmp_path):
     assert status == 200 and app.json("/api/project/close", {})[1]["stopping"] is False
 
 
+# --------------------------------------------------------------------------- a project left while Detect runs
+def test_a_project_left_right_after_detect_started_keeps_its_input(app, src, tmp_path):
+    """Leaving cancels the run. The manifest then holds no scan with an input yet; opening the project again by its
+    output folder must not forget the input folder."""
+    out = str(tmp_path / "scans_processed")
+    app.json("/api/project/open", {"input": str(src)})
+    assert app.json("/api/project/detect", {})[0] == 200
+    app.json("/api/project/close", {})
+    end = time.time() + 60
+    while True:                                    # until the cancelled run has ended
+        status, proj = app.json("/api/project/open", {"output": out})
+        if status == 200 or "still stopping" not in proj["error"] or time.time() > end:
+            break
+        time.sleep(0.2)
+    assert status == 200, proj
+    assert proj["input"] == str(src)
+    assert app.json("/api/home")[1]["projects"][0]["input"] == str(src)
+
+
+def empty_manifest(out):
+    """What a run cancelled before its first scan leaves behind: a manifest without scans."""
+    m = Manifest(str(out))
+    m.data["settings"] = {}
+    m.save()
+
+
+def test_a_manifest_without_inputs_falls_back_to_the_stored_input(app, src, tmp_path):
+    out = tmp_path / "scans_processed"
+    app.json("/api/project/open", {"input": str(src)})
+    app.json("/api/project/close", {})
+    empty_manifest(out)
+    status, proj = app.json("/api/project/open", {"output": str(out)})
+    assert status == 200 and proj["input"] == str(src)
+    assert app.json("/api/project/progress")[1]["can_run"]
+    app.json("/api/project/close", {})
+    status, added = app.json("/api/project/add", {"output": str(out)})
+    assert status == 200 and added["input"] == str(src)
+    assert app.json("/api/home")[1]["projects"][0]["input"] == str(src)
+
+
+def test_a_manifest_with_scans_from_several_folders_gets_no_stored_input(app, src, tmp_path):
+    out = tmp_path / "scans_processed"
+    app.json("/api/project/open", {"input": str(src)})
+    app.json("/api/project/close", {})
+    m = Manifest(str(out))
+    m.data["settings"] = {}
+    for key, folder in (("a_white.tif", src), ("b.tif", tmp_path / "other")):
+        m.entry(key)["input"] = str(folder / key)
+    m.save()
+    status, proj = app.json("/api/project/open", {"output": str(out)})
+    assert status == 200 and proj["input"] is None
+    assert not app.json("/api/project/progress")[1]["can_run"]
+
+
+def test_a_known_input_is_never_replaced_by_none(app, src, tmp_path):
+    """The stored input folder is gone for a while (a drive not connected): the project opens without one, and the
+    store keeps it for when it is back."""
+    out = tmp_path / "scans_processed"
+    app.json("/api/project/open", {"input": str(src)})
+    app.json("/api/project/close", {})
+    empty_manifest(out)
+    away = tmp_path / "away"
+    src.rename(away)
+    status, proj = app.json("/api/project/open", {"output": str(out)})
+    assert status == 200 and proj["input"] is None
+    assert app.json("/api/home")[1]["projects"][0]["input"] == str(src)
+    app.json("/api/project/close", {})
+    away.rename(src)
+    assert app.json("/api/project/open", {"output": str(out)})[1]["input"] == str(src)
+
+
 def test_preview_keeper_waits_for_the_run(src, tmp_path):
     from polaroid_processor.app.project import Project
     out = tmp_path / "out"

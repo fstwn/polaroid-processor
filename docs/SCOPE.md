@@ -725,3 +725,44 @@ After the slice 3 review (R40 to R45, 2026-11-26):
 Tests of these changes: `tests/test_app_page.py` +1 (the filter chips, their counts, the cards shown, the empty-grid text), `tests/test_app_launch.py` updated to `?filter=review`. After R40 to R45, `test_app_page`, `test_app_launch`, `test_mcp_server`, `test_app_metadata`, `test_metadata_pipeline`, `test_photo_window_review`, `test_hand_crop` and `test_hand_crop_page`: 308 passed (17 min 34 s). After R46 to R49, `test_app_page`, `test_app_launch` and `test_mcp_server`: 69 passed (1 min 19 s). Full suite on the final code (coordinator): 702 passed, 40 skipped, 4 xfailed, 0 failed (24 min 50 s; no tracked file changed during it).
 
 Browser (coordinator, synthetic project on its own port and settings file, an agent's crop on one failed scan and one failed scan without a crop): the address `?filter=review` opens the project on "To review 2" with both cards; "Needs review 1" shows only the agent's crop; the counts have the amber and red colours; no console errors. `polaroid review` itself was not started in the browser (it would write to the user's app settings); its address is covered by `tests/test_app_launch.py`.
+
+## App round v0.3: decisions (2026-11-27)
+
+The user's list after using the app on a real batch (`999999_Polaroids_Misc_2010er`). The plan and evidence are in `.dev/v030/PLAN.md`.
+
+1. **Wrong scan in the fix page (bug).** Reproduced: after every second close, the next card opened the previous scan's page. `closeFix` calls `history.back()`, and the traversal restores the long-lived iframe to an older `/fix#key` document. The next `openScan` then only changes the hash, so the page does not reload. Fix: a fresh iframe per open, removed on close. The fix page also loads the scan named by a `hashchange`.
+2. **Project loses its input folder (bug).** Leaving a project while Detect runs, then opening it again, forgets the input folder. Likely cause: the manifest has no scan with an `input` yet, so `input_folder_of` gives None, and `touch_project(None, output)` overwrites the stored input. A known input is kept.
+3. **Settings: Save closes the panel** when the save succeeds. A refused save keeps it open with the messages next to the fields. Close still drops unsaved edits.
+4. **Format pill on grid cards:** `600`, `Go` or `Other`, from the chosen item, else the detected format. It replaces the `item: ...` tag and is marked when the kind was chosen by hand. No pill when nothing is known.
+5. **Light mode:** an off-white palette (never pure white) for the app and the fix page. A header toggle Light / Dark / System, remembered in the browser, app-wide; the default follows the system. Image backdrops stay dark or mid-grey, and overlay line colours stay.
+6. **Projects home:** a card / list switch, remembered in the browser, and a visual state per project: not detected yet; to review, failed and to do as coloured counts; exported (all, partly, outdated); all done.
+
+Delivery: slice 1 = 1, 2, 3; slice 2 = 4; slice 3 = 5; slice 4 = 6. The detector work on flatbed scans on white paper is a separate track (`.dev/v030/PLAN.md` section 7), decided in a grilling first.
+
+### App round v0.3: slice 1 status (2026-11-27)
+
+Items 1, 2 and 3 are built. Implementer report: `.dev/v030/slice1-impl-report.md`.
+
+- **Wrong scan (item 1).** `app.js` `openScan` makes a new fix iframe per open and `closeFix` removes it, so a history traversal cannot restore an old `/fix#key` page. The fix page loads the scan named by a `hashchange`, after the unsaved-edits question. Proof: the `fix_frames` scenario in `tests/test_app_page.py` (new frame per open, removed per close, fast reopen, stale message dropped, Back with ask / stay / fallback, double click gives one frame and one history entry) and the hash tests in `tests/test_review_page.py`. Browser check: 9 opens in a row via Close, Back, Grid and double click all showed the clicked scan; the code at `fb5e6ff` showed the wrong scan in the same run.
+- **Back with unsaved edits.** The page sends `fix-asking` before it asks, so the app's 1.5 s fallback no longer closes it with the question open. A second Back waits for the same answer. Proof: `test_back_in_the_app_is_answered_at_once_when_the_page_has_to_ask` and the `twice` step.
+- **Lost input folder (item 2).** Root cause confirmed: a run cancelled early saves a manifest with no scan `input`, and `touch_project(None, output)` overwrote the stored input. `touch_project` now keeps a known input. `_resolve` falls back to the stored input only when no manifest scan names an input; a manifest with scans from several folders still gets none (Detect disabled, as before). Proof: `tests/test_app.py` (project left right after Detect keeps its input, fallback on open and add, never replaced by None, several folders get none).
+- **Settings (item 3).** Save closes the panel and the message stays 6 s; a refused save stays open with the field messages; Close drops edits. Proof: the `settings_save` scenario.
+- **Review.** Reviewer (Fable 5.1, read-only): "ready to commit" after two rounds. Findings handled: double-click guard, a second Back while asking, the address after a refused hash change and a malformed hash, the narrow input fallback. Open nit, accepted: for a hash that cannot be decoded (`#%`) the address keeps `#%` while the page shows the old scan.
+- **Known leftover, accepted.** The home row of a project with scans from several folders may show an earlier stored input (display only).
+- **Full suite** (`-m "scans or not scans"`, rollerroids): 712 passed, 40 skipped, 4 xfailed, 0 failed, in 28 min 38 s. The code and test diff (`src`, `tests`) had the same hash during and after the run; only this status note changed meanwhile.
+
+## Flatbed scans on white paper: decisions (grilling session, 2026-11-27)
+
+Trigger: the batch `E:/03_POLAROID_PROCESSING/999999_Polaroids_Misc_2010er`, 171 flatbed scans of 600 prints on white, textured paper. The files are 3323 x 3908 px, tagged 300 dpi, really about 833 ppi. All of them take the light-background path (`light.py`, built for camera shots). A fresh detection gives 129 ok, 21 needs review and 21 failed. The review rules were exact: every flagged scan needed the user's fix, and no ok scan did. Evidence is in `.dev/v030/misc2010/` and `.dev/v030/PLAN.md` section 7.
+
+1. **Scope:** three slices, in this order.
+   - D1: black frames on paper (16 of the 21 failures).
+   - D2: paper grain and the shadow band beside the print (4 white-on-white failures; 8 to 9 right sides placed 1 to 3 mm outside the print).
+   - D3: a size repair for the light path (6 gross misses on handwriting, torn emulsion, the photo edge or a round window; 3 taped tops).
+2. **Test data:**
+   - Labels: the user's 41 corrected and hand-cropped outlines of that batch (`Misc_73`, another kind of item, left out) become `tests/data/labels_flatbed.json`, tolerance 0.2 mm. They are taken from the manifest as it stands when the work starts. The tests read the batch only and skip when it is missing.
+   - Baseline: the 129 scans that came out ok are a no-worse set; they may move at most 0.1 mm unless a change is shown to be better.
+3. **Routing (D1):** the dark-frame method is chosen by frame colour, when the frame band is clearly darker than the paper. It works on the print as a dark shape on bright paper: the paper is modelled from the image border, then a line is fitted per side, refined at full resolution. White frames stay on today's light path in D1.
+4. **Size repair (D3):** when the batch print size is known and one side is far off (not parallel, size mismatch), that side moves to the opposite side plus the batch size, or onto the nearest real line at about that distance. The scan stays `needs_review` with a hint naming the moved side; it never becomes ok on its own.
+5. **Constraints:** holder results stay unchanged (prove it with `.dev/black/ridge_diff.py` or the dry-run compare over every holder folder). The 42 camera shots (`labels_samples.json`, `white_bg`) stay within tolerance.
+6. **Label check (decided after D1, 2026-11-27):** the flatbed labels are checked at the side midpoints, 0.2 mm (signed shift along each side's normal), not at the corners. Seven of the 41 hand-placed outlines are turned by up to about 0.24 deg against the print edge, so their corners carry that rotation; at the side midpoints all of them are within 0.121 mm. The camera-shot labels (`labels_samples.json`) keep the corner check. (user: "Yes, midpoints")

@@ -17,7 +17,9 @@ function el(tag, cls, text, attrs) {
   return e;
 }
 
-function showMsg(text, info) {
+let holdUntil = 0;      // the poller leaves a held message alone until then; any other message replaces it at once
+function showMsg(text, info, holdMs) {
+  holdUntil = holdMs ? Date.now() + holdMs : 0;
   const m = $("msg");
   m.textContent = text || "";
   m.className = info ? "info" : "";
@@ -277,17 +279,31 @@ function openScan(scan) {
   // a failed scan opens too (its fix page starts at the place step); a scan not detected yet stays closed
   if (!scan.size_px && scan.status !== "failed") { showMsg("This scan has not been detected yet.", true); return; }
   showMsg("");
-  // location.replace: opening and closing the page adds no history entries to step through with Back
-  $("fixframe").contentWindow.location.replace("/fix#" + encodeURIComponent(scan.key));
+  const url = "/fix#" + encodeURIComponent(scan.key);
+  if (fixFrame && fixFrame.src.endsWith(url)) return;      // a double click: this scan's page is opening already
+  // A new frame per open: history.back() (closeFix) can take a long-lived frame back to an earlier scan's page, and a
+  // change of its hash would then not load the page again. The first load of a frame adds no history entry.
+  dropFixFrame();
+  fixFrame = el("iframe", null, null, { id: "fixframe", title: "Fix an outline" });
+  fixFrame.src = url;
+  $("fixview").append(fixFrame);
   $("fixview").hidden = false;
   document.body.style.overflow = "hidden";
-  history.pushState({ fix: true }, "");          // Back closes the page (asking first when edits are unsaved)
+  // Back closes the page (asking first when edits are unsaved); one entry only
+  if (!(history.state && history.state.fix)) history.pushState({ fix: true }, "");
+}
+
+let fixFrame = null;
+function dropFixFrame() {
+  if (fixFrame) fixFrame.remove();
+  fixFrame = null;
 }
 
 let skipPop = false;
 function closeFix() {
+  clearTimeout(closeTimer);      // a Back still waiting for its answer must not close the next page opened
   $("fixview").hidden = true;
-  $("fixframe").contentWindow.location.replace("about:blank");
+  dropFixFrame();
   document.body.style.overflow = "";
   if (history.state && history.state.fix) { skipPop = true; history.back(); }
   tick(true);
@@ -297,18 +313,28 @@ function closeFix() {
 // answer (blank, broken) is closed, so the overlay is never left stuck.
 let closeTimer = null;
 window.addEventListener("popstate", () => {
-  if (skipPop) { skipPop = false; return; }
+  if (skipPop) {      // our own history.back() in closeFix
+    skipPop = false;
+    // another card was clicked before it arrived: that Back took the new page's entry, so Back needs one again
+    if (!$("fixview").hidden && !(history.state && history.state.fix)) history.pushState({ fix: true }, "");
+    return;
+  }
   if ($("fixview").hidden) return;
   clearTimeout(closeTimer);
   closeTimer = setTimeout(closeFix, 1500);
-  try { $("fixframe").contentWindow.postMessage({ type: "request-close" }, location.origin); } catch (e) { closeFix(); }
+  try { fixFrame.contentWindow.postMessage({ type: "request-close" }, location.origin); } catch (e) { closeFix(); }
 });
 
 window.addEventListener("message", (e) => {
-  if (e.origin !== location.origin || !e.data) return;
-  clearTimeout(closeTimer);
+  // only the open page is heard: a message of a page that was removed must not close the next one
+  if (e.origin !== location.origin || !e.data || !fixFrame || e.source !== fixFrame.contentWindow) return;
+  clearTimeout(closeTimer);      // any answer: the page is alive, the fallback close is off
   if (e.data.type === "fix-saved" || e.data.type === "fix-close") closeFix();
-  else if (e.data.type === "fix-stay") history.pushState({ fix: true }, "");     // Back was refused: the page stays
+  // The page stays (it is asking about unsaved edits, or Back was refused): Back needs an entry again, once, also so
+  // that a second Back while the question is open does not leave the app
+  else if ((e.data.type === "fix-asking" || e.data.type === "fix-stay") && !(history.state && history.state.fix)) {
+    history.pushState({ fix: true }, "");
+  }
 });
 
 function renderScans(data) {
@@ -498,8 +524,8 @@ async function saveSettings() {
     return;
   }
   showMetaErrors({});
-  showMsg("Settings saved. They apply to the next run.", true);
-  await loadSettings();
+  toggleSettings(false);      // the next open loads the saved values again
+  showMsg("Settings saved. They apply to the next run.", true, 6000);
   tick(true);
 }
 
@@ -590,7 +616,7 @@ async function tick(now) {
       if (!$("settings").hidden) refreshMetaPreview(false);      // a run may have detected the first scan: {format} is known now
     }
     renderProgress(p);
-    showMsg("");
+    if (Date.now() >= holdUntil) showMsg("");
   } catch (e) { showMsg(e.message); }
   const busy = S.prog && ((S.prog.run && (S.prog.run.state === "running" || S.prog.run.state === "cancelling")) || S.prog.previews_pending);
   S.timer = setTimeout(tick, busy ? 1000 : 2500);

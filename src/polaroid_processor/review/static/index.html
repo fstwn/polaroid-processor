@@ -1256,16 +1256,20 @@ function updateButtons() {
   $("w-reset").disabled = !win || busy || dirty;
 }
 
-// Asks in the page (not with the browser's dialogs) whether unsaved drags may go; resolves true to leave.
+// Asks in the page (not with the browser's dialogs) whether unsaved drags may go; resolves true to leave. While the
+// question is open, a further call (a second Back, another address) waits for the same answer.
+let discarding = null;
 function askDiscard() {
-  return new Promise((resolve) => {
+  if (discarding) return discarding;
+  discarding = new Promise((resolve) => {
     const box = $("discard");
     box.style.display = "flex";
-    const done = (yes) => { box.style.display = "none"; $("d-leave").onclick = $("d-stay").onclick = null; resolve(yes); };
+    const done = (yes) => { box.style.display = "none"; $("d-leave").onclick = $("d-stay").onclick = null; discarding = null; resolve(yes); };
     $("d-leave").onclick = () => done(true);
     $("d-stay").onclick = () => done(false);
     $("d-stay").focus();
   });
+  return discarding;
 }
 
 async function go(i) {
@@ -1487,9 +1491,11 @@ function markClean() {
   if (S.cur.win.quad) { S.cur.win.orig = clone(S.cur.win.quad); S.cur.win.origKind = S.cur.win.kind; }
 }
 $("back").onclick = closeToApp;
-// browser Back in the app: the app asks the page to close; the page answers, after asking about unsaved drags
+// browser Back in the app: the app asks the page to close; the page answers, after asking about unsaved drags. The app
+// closes a page that stays silent, so before a question that waits for the user the page says that it is asking.
 window.addEventListener("message", async (e) => {
   if (!EMBED || e.origin !== location.origin || !e.data || e.data.type !== "request-close") return;
+  if (!S.modal && isDirty()) toApp({ type: "fix-asking" });
   if (!(await closeToApp())) toApp({ type: "fix-stay" });
 });
 $("skip").onclick = () => {
@@ -1499,6 +1505,19 @@ $("skip").onclick = () => {
 };
 $("prev").onclick = () => go(S.idx - 1);
 $("next").onclick = () => go(S.idx + 1);
+// The file name the address carries (#<file name>); "" when there is none or it cannot be decoded
+function hashKey() {
+  try { return decodeURIComponent(location.hash.slice(1)); } catch (e) { return ""; }
+}
+// The address names another scan: open it; go() asks first when edits are unsaved
+window.addEventListener("hashchange", async () => {
+  const want = hashKey();
+  const i = S.scans.findIndex((s) => s.key === want);
+  if (i < 0) return;
+  await go(i);
+  const shown = S.scans[S.idx];      // not loaded (a save runs, or "Stay"): the address names the shown scan again
+  if (shown && hashKey() !== shown.key) history.replaceState(null, "", "#" + encodeURIComponent(shown.key));
+});
 // The standalone page asks the browser before it is left with unsaved drags. Inside the app the page is
 // closed by the app (the Grid button asks in the page, a save has nothing unsaved), so the browser must not ask.
 if (!EMBED) window.addEventListener("beforeunload", (e) => { if (isDirty()) { e.preventDefault(); e.returnValue = ""; } });
@@ -1523,7 +1542,7 @@ window.addEventListener("resize", () => { if (S.cur) { layout(); if (S.zoom) dra
     updateButtons();
     return;
   }
-  const want = decodeURIComponent(location.hash.slice(1));   // #<file name> opens that scan
+  const want = hashKey();      // #<file name> opens that scan
   if (EMBED) $("back").hidden = false;
   loadScan(Math.max(0, S.scans.findIndex((s) => s.key === want)));
   watch();
