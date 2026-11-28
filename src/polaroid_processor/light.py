@@ -218,6 +218,9 @@ def detect_light(rgb: np.ndarray, p: LightParams = LightParams()):
     raw = _luminance(rgb)
     tex = np.abs(raw - cv2.GaussianBlur(raw, (0, 0), p.sigma))
     window = photo_window(tex, p)
+    sides = np.linalg.norm(window - np.roll(window, -1, axis=0), axis=1)
+    if sides.max() > max(rgb.shape[:2]):  # nearly parallel "sides": the edge search would take all memory
+        raise LightDetectionError(f"photo window not found (implausible, {int(sides.max())} px side)")
     px_mm = (np.linalg.norm(window[1] - window[0]) + np.linalg.norm(window[3] - window[0])) / 2 / p.window_mm
     pts = edge_points(lum, window, px_mm, p)
     lines, stats = {}, {}

@@ -34,7 +34,7 @@ from typing import Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
-from . import dark_on_light, light
+from . import dark_on_light, light, round_window
 
 SIDES = ("top", "right", "bottom", "left")
 
@@ -1126,8 +1126,9 @@ def detect(rgb: np.ndarray, params: DetectParams = DetectParams(), debug: bool =
 
 def _detect_light(rgb: np.ndarray, t0: float, debug: bool):
     try:
-        # chosen by frame colour: a dark frame is a dark shape on the paper, else the white-frame method
-        quad, stats, pts = dark_on_light.detect_dark_frame(rgb) or light.detect_light(rgb)
+        # chosen by frame colour: a dark frame is a dark shape on the paper, else the white-frame
+        # method (which also handles round photo windows)
+        quad, stats, pts = dark_on_light.detect_dark_frame(rgb) or round_window.detect_white_frame(rgb)
     except light.LightDetectionError as e:
         raise DetectionError(f"light background: {e}") from e
     h, w = rgb.shape[:2]
