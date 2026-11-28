@@ -17,7 +17,7 @@ import numpy as np
 
 from . import __version__
 from . import flatten as flat
-from . import refit
+from . import light_refit, refit
 from . import shading
 from .detection import DetectionError, DetectParams, band_shift, detect, quad_size
 from .formats import FORMATS, FORMAT_OF_ITEM, classify, match_format
@@ -732,16 +732,21 @@ def _inner_hints(entry: dict, sides: Tuple[str, str], excess_px: float, tol_px: 
 
 def size_refit(entry: dict, scale: Scale, ref_size: Optional[Tuple[float, float]], rules: "ReviewRules",
                load_rgb_fn: Callable[[], np.ndarray]) -> Optional[Tuple[np.ndarray, dict]]:
-    """New quad and refit info when the outline sits on a holder rim along one side (see refit.py).
+    """New quad and refit info when the batch size proves one side of an automatic outline wrong.
 
-    Only for automatic dark-background detections that are oversized along one axis against
-    the batch; ``load_rgb_fn`` is called only when the seam has to be looked up in the scan.
+    On a dark background: the outline sits on a holder rim along one side and is oversized along one
+    axis (see refit.py); ``load_rgb_fn`` is called only when the seam has to be looked up in the scan.
+    On a light background: one side fits badly and the print misses the batch size (see light_refit.py);
+    the result is a proposal that keeps the scan in review.
     """
     det = entry.get("detection") or {}
-    if (entry.get("override") or not det or det.get("refit") or det.get("background", "dark") != "dark" or not ref_size
-            or is_other(entry)):
+    if entry.get("override") or not det or det.get("refit") or not ref_size or is_other(entry):
         return None
     quad = np.array(det["quad"], dtype=np.float64)
+    if det.get("background", "dark") != "dark":
+        side = light_refit.far_off_side(quad, det.get("edges", {}), ref_size, scale.px_per_mm, rules.size_outlier_mm,
+                                        rules.edge_mad_mm, rules.edge_bow_mm, rules.min_inlier_share)
+        return None if side is None else light_refit.repair(load_rgb_fn(), quad, side, ref_size, scale.px_per_mm)
     over = refit.oversize(quad, ref_size, rules.size_outlier_mm * scale.px_per_mm)
     if over is None:
         return None
@@ -757,10 +762,11 @@ def apply_refit(entry: dict, quad: np.ndarray, info: dict, rgb: Optional[np.ndar
                 settings: "Settings") -> None:
     """Store the refit outline in the detection (the original stays as ``quad_detected``); the
     curves are traced again around it. A refit top or bottom moves on onto the end of its edge
-    band, as in detection."""
+    band, as in detection. A light-background outline has no such band and is never traced."""
     det = entry["detection"]
     side = info.get("side")
-    if rgb is not None and side in settings.detect_params.band_sides:
+    dark = det.get("background", "dark") == "dark"
+    if rgb is not None and dark and side in settings.detect_params.band_sides:
         d = band_shift(flat.max_rgb_u8(rgb), quad, side, settings.detect_params, det.get("factor") or 4)
         if d is not None:
             quad = shift_side(quad, side, -d)
@@ -769,7 +775,7 @@ def apply_refit(entry: dict, quad: np.ndarray, info: dict, rgb: Optional[np.ndar
     det["quad"] = np.round(quad, 2).tolist()
     det["refit"] = info
     det.pop("curves", None)
-    if rgb is not None and settings.flatten != "off":
+    if rgb is not None and dark and settings.flatten != "off":
         curves = flat.trace(rgb, np.array(det["quad"], dtype=np.float64), px_per_mm,
                             det.get("speck_threshold") or 30, settings.flatten_params)
         det["curves"] = {k: c.to_dict() for k, c in curves.items()}
@@ -884,11 +890,19 @@ def evaluate(entry: dict, scale: Scale, rules: ReviewRules,
     for side in (entry.get("detection") or {}).get("repaired", []):
         warnings.append(f"edge_repaired:{side}")  # informational: the outer candidate was the holder rim
     moved = (entry.get("detection") or {}).get("refit")
-    if moved:  # informational: the side was moved off the holder rim (size_refit)
+    proposal = bool(moved and moved.get("proposal"))
+    if proposal:      # a light-background side moved to the batch size: a human looks at it
+        warnings.append(f"size_repair:{moved['side']}:{moved['shift_px'] / scale.px_per_mm:+.2f}mm")
+        if not override:
+            warnings.append(f"hint:check the {moved['side']} side: moved to the batch print size, on the edge found there")
+            review = True
+    elif moved:  # informational: the side was moved off the holder rim (size_refit)
         warnings.append(f"rim_refit:{moved['side']}:{moved['shift_px'] / scale.px_per_mm:+.2f}mm")
     if not override:
         edges = (entry.get("detection") or {}).get("edges", {})
         for side, st in edges.items():
+            if proposal and side == moved["side"]:
+                continue  # these statistics are of the line that was replaced
             if st.get("n_points") and st.get("n_inliers", st["n_points"]) / st["n_points"] < rules.min_inlier_share:
                 warnings.append(f"edge_uncertain:{side}:{st['n_inliers']}/{st['n_points']}")
                 review = True

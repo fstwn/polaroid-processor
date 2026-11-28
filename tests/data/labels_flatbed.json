@@ -421,8 +421,7 @@
    "px_per_mm": 32.81,
    "format": "polaroid-600",
    "background": "light",
-   "tol_mm": 0.2,
-   "known_failure": "one side far off: handwriting, torn emulsion, photo edge or round window (slice D3)"
+   "tol_mm": 0.2
   },
   "150101_Polaroid_Misc_22.tif": {
    "quad": [
@@ -468,7 +467,7 @@
    "format": "polaroid-600",
    "background": "light",
    "tol_mm": 0.2,
-   "known_failure": "tape on the top border: cut too far in (slice D3)"
+   "known_failure": "bottom side 0.204 mm outside at the midpoint (the taped top is repaired by the size repair and within tolerance)"
   },
   "150101_Polaroid_Misc_23.tif": {
    "quad": [
@@ -514,7 +513,7 @@
    "format": "polaroid-600",
    "background": "light",
    "tol_mm": 0.2,
-   "known_failure": "tape on the top border: cut too far in (slice D3)"
+   "known_failure": "bottom side 0.212 mm outside at the midpoint (the taped top is repaired by the size repair and within tolerance)"
   },
   "150101_Polaroid_Misc_31.tif": {
    "quad": [
@@ -559,8 +558,7 @@
    "px_per_mm": 32.81,
    "format": "polaroid-600",
    "background": "light",
-   "tol_mm": 0.2,
-   "known_failure": "one side far off: handwriting, torn emulsion, photo edge or round window (slice D3)"
+   "tol_mm": 0.2
   },
   "150101_Polaroid_Misc_33.tif": {
    "quad": [
@@ -606,7 +604,7 @@
    "format": "polaroid-600",
    "background": "light",
    "tol_mm": 0.2,
-   "known_failure": "one side far off: handwriting, torn emulsion, photo edge or round window (slice D3)"
+   "known_failure": "curled print, its top edge 3.6 mm short of the batch size: the size repair finds no edge there and leaves the detected top, 6.2 mm inside; the left side is 0.31 mm off too"
   },
   "150101_Polaroid_Misc_34.tif": {
    "quad": [
@@ -698,7 +696,7 @@
    "format": "polaroid-600",
    "background": "light",
    "tol_mm": 0.2,
-   "known_failure": "tape on the top border: cut too far in (slice D3)"
+   "known_failure": "bottom side 0.224 mm outside at the midpoint (the taped top is repaired by the size repair and within tolerance)"
   },
   "150101_Polaroid_Misc_51.tif": {
    "quad": [
@@ -1203,8 +1201,7 @@
    "px_per_mm": 32.81,
    "format": "polaroid-600",
    "background": "light",
-   "tol_mm": 0.2,
-   "known_failure": "one side far off: handwriting, torn emulsion, photo edge or round window (slice D3)"
+   "tol_mm": 0.2
   },
   "150101_Polaroid_Misc_83.tif": {
    "quad": [
