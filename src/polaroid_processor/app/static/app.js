@@ -203,9 +203,21 @@ function warnItems(scan) {
 }
 
 const ITEM_LABEL = { "600": "600", go: "Go", other: "Other" };
+const FORMAT_ITEM = { "polaroid-600": "600", "polaroid-go": "go" };
+
+// The kind on a card's preview: the chosen one (record `item`, `item_by` says who chose it), else the detected format.
+// Without an outline there is no detected format (the manifest may still hold the one of an earlier detection). Class
+// "hand" marks a chosen kind, also an agent's.
+function formatPill(scan) {
+  const kind = scan.item || (scan.size_px && FORMAT_ITEM[scan.format]);
+  if (!kind) return null;
+  const label = ITEM_LABEL[kind];
+  const how = !scan.item ? "detected" : scan.item_by === "agent" ? "chosen by an agent" : "chosen by hand";
+  return el("span", scan.item ? "pill hand" : "pill", label, { title: `Kind ${label}: ${how}` });
+}
 
 function sig(scan) {
-  return JSON.stringify([scan.status, scan.preview && scan.preview.url, scan.stale, scan.warnings, scan.error, scan.export, scan.quad_source, scan.window, scan.window_fix, scan.item, scan.agent_crop, scan.hand_crop]);
+  return JSON.stringify([scan.status, scan.preview && scan.preview.url, scan.stale, scan.warnings, scan.error, scan.export, scan.quad_source, scan.window, scan.window_fix, scan.item, scan.item_by, scan.format, !!scan.size_px, scan.agent_crop, scan.hand_crop]);
 }
 
 // The photo window (cyan) over a card's crop preview, placed on the image as it is shown in the box.
@@ -248,13 +260,14 @@ function buildCard(scan) {
   } else {
     img.append(el("span", "none", scan.status === "failed" ? "no outline: click to crop by hand" : scan.status === "pending" ? "waiting for detection" : "preview pending"));
   }
+  const pill = formatPill(scan);
+  if (pill) img.append(pill);      // last: on top of the image and the window overlay
   const meta = el("div", "meta");
   meta.append(el("div", "nm", scan.key, { title: scan.key }));
   const tags = el("div", "tags");
   tags.append(el("span", "badge " + scan.status, scan.status.replace("_", " ")));
   if (scan.hand_crop) tags.append(el("span", "x", "hand crop"));      // a crop on a scan nothing was found on
   else if (scan.quad_source === "override") tags.append(el("span", "x", "fixed"));
-  if (scan.item) tags.append(el("span", "x", "item: " + ITEM_LABEL[scan.item]));
   if (scan.agent_crop) tags.append(el("span", "x warnx", "cropped by agent"));
   if (scan.window_fix === "hand") tags.append(el("span", "x", "window by hand"));
   else if (scan.window_fix === "none") tags.append(el("span", "x", "no photo crop"));

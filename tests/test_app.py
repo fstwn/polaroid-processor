@@ -292,6 +292,28 @@ def test_stale_preview_is_made_again_after_a_fix(app, src, tmp_path):
     assert after["preview"]["size"][0] > before["preview"]["size"][0]       # 8 px wider on the left
 
 
+def test_the_card_record_says_who_chose_the_item(app, src):
+    app.json("/api/project/open", {"input": str(src)})
+    app.json("/api/project/detect", {})
+    app.wait(finished)
+    out = app.state.project.output
+    cards = lambda: {s["key"]: s for s in app.json("/api/project/scans")[1]["scans"]}
+    api.fix_scan(out, "a_white.tif", item="600", author="human")
+    api.fix_scan(out, "a_gold.tif", item="600", author="claude", agent=True)
+    c = cards()
+    assert (c["a_white.tif"]["item"], c["a_white.tif"]["item_by"]) == ("600", "human")
+    assert (c["a_gold.tif"]["item"], c["a_gold.tif"]["item_by"]) == ("600", "agent")
+    assert "item" not in c["a_blank.tif"] and "item_by" not in c["a_blank.tif"]      # no item: no field
+    # a human's accept confirms the outline; the kind is still the one the agent chose
+    api.fix_scan(out, "a_gold.tif", accept=True, author="human")
+    assert cards()["a_gold.tif"]["item_by"] == "agent"
+    # an item stored without the record of who counts as a human's
+    m = Manifest(out)
+    m.get("a_gold.tif")["item_fix"].pop("by_human")
+    m.save()
+    assert cards()["a_gold.tif"]["item_by"] == "human"
+
+
 def test_open_an_output_folder_made_by_the_cli(app, src, tmp_path):
     out = tmp_path / "cli_out"
     assert main(["process", str(src), "-o", str(out), "--ppi", str(PPI), "--no-derivatives", "-j", "1", "-q"]) == 1

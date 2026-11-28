@@ -121,8 +121,9 @@ SCENARIOS.cards = {
     for (const scan of input.scans) {
       const card = await h.call(`buildCard(${JSON.stringify(scan)})`);
       const meta = find(card, "meta"), tags = find(meta, "tags"), warns = find(meta, "warns");
+      const pill = find(card, "img").children.find((c) => /^pill/.test(c.className));
       out.cards[scan.key] = { cls: card.className, tags: tags.children.map(text), warns: warns ? warns.children.map(text) : [],
-                              img: text(find(card, "img")) };
+                              img: text(find(card, "img")), pill: pill ? [text(pill), pill.className, pill.attrs.title] : null };
       await h.call("closeFix()");
       h.el("msg").textContent = "";
       h.el("fixview").hidden = true;
@@ -130,6 +131,9 @@ SCENARIOS.cards = {
       const frame = h.frames()[0];
       out.opened[scan.key] = { url: frame ? frame.src : null, shown: !h.el("fixview").hidden, msg: h.el("msg").textContent };
     }
+    // a card is built again when only its detected format changes
+    const one = JSON.stringify(input.scans[0]);
+    out.format_redraws = await h.call(`sig(${one}) !== sig({ ...${one}, format: "polaroid-go" })`);
     return out;
   },
 };

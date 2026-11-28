@@ -21,7 +21,7 @@ from .. import api
 from ..detection import quad_size
 from ..geometry import homography
 from ..imageio import load_rgb
-from ..item import agent_crop, held_by_hand, is_other, kind_of
+from ..item import agent_crop, held_by_hand, is_other, item_of, kind_of
 from ..lock import holder
 from ..manifest import MANIFEST_NAME, Manifest
 from ..pipeline import (collect_inputs, file_meta, manual_outline, reevaluate, resolve_scales, retag_ok,
@@ -274,6 +274,8 @@ class Project:
                "export": None, "rev": len((e or {}).get("history", []))}
         if kind_of(e):      # only with a choice: the card of a scan "as detected" stays as it was
             rec["item"] = kind_of(e)
+            # a choice without the record of who is read as a human's (the rule of fix_scan)
+            rec["item_by"] = "human" if item_of(e).get("by_human", True) else "agent"
         if agent_crop(e):
             rec["agent_crop"] = True
         if held_by_hand(e) and kind_of(e):      # a crop with an item on a scan nothing was detected on: a hand crop, not a "fixed" outline (a plain fixed print keeps its card)

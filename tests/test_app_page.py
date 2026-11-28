@@ -109,25 +109,44 @@ def card(key, status, **kw):
 
 def test_grid_cards_show_a_hand_crop_its_item_and_the_agent_mark_and_failed_scans_open():
     scans = [
-        card("plain.tif", "ok", quad_source="auto", size_px=[800, 1000], preview={"url": "/p.jpg", "size": [10, 10]}),
-        card("fixed.tif", "ok", quad_source="override", size_px=[800, 1000], item="go", preview={"url": "/p.jpg", "size": [10, 10]}),
+        card("plain.tif", "ok", quad_source="auto", size_px=[800, 1000], format="polaroid-600", preview={"url": "/p.jpg", "size": [10, 10]}),
+        card("fixed.tif", "ok", quad_source="override", size_px=[800, 1000], item="go", format="polaroid-go", preview={"url": "/p.jpg", "size": [10, 10]}),
         card("ticket.tif", "ok", quad_source="override", size_px=[700, 1200], item="other", hand_crop=True, error=None,
              preview={"url": "/t.jpg", "size": [10, 10]}),
         card("sheet.tif", "needs_review", quad_source="override", size_px=[700, 1200], item="600", hand_crop=True, agent_crop=True,
              warnings=["cropped by agent", "scale_unverified"], preview={"url": "/s.jpg", "size": [10, 10]}),
         card("fail.tif", "failed", error="detection failed: no plausible print outline at any threshold"),
         card("wait.tif", "pending"),
+        card("go.tif", "needs_review", quad_source="auto", size_px=[500, 620], format="polaroid-go"),      # preview pending
+        card("renamed.tif", "ok", quad_source="auto", size_px=[800, 1000], item="go", format="polaroid-600"),
+        card("old.tif", "ok", quad_source="auto", size_px=[800, 1000]),                    # no format in the manifest
+        card("lost.tif", "failed", format="polaroid-600", error="detection failed: x"),    # format of an earlier detection
+        card("agent.tif", "ok", quad_source="auto", size_px=[800, 1000], item="600", item_by="agent", format="polaroid-600"),
+        card("mine.tif", "ok", quad_source="auto", size_px=[800, 1000], item="600", item_by="human", format="polaroid-600"),
     ]
     out = run_page("cards", {"scans": scans})
     c = out["cards"]
     assert c["plain.tif"]["tags"] == ["ok"]                                                                # a scan without a choice: the card as before
-    assert c["fixed.tif"]["tags"] == ["ok", "fixed", "item: Go"]
-    assert c["ticket.tif"]["tags"] == ["ok", "hand crop", "item: Other"]                                  # no "fixed": it is a hand crop
+    assert c["fixed.tif"]["tags"] == ["ok", "fixed"]                                                      # the item is the pill, not a tag
+    assert c["ticket.tif"]["tags"] == ["ok", "hand crop"]                                                 # no "fixed": it is a hand crop
     assert c["ticket.tif"]["warns"] == []                                                                  # the stored detection error is not shown
-    assert c["sheet.tif"]["tags"] == ["needs review", "hand crop", "item: 600", "cropped by agent"]
+    assert c["sheet.tif"]["tags"] == ["needs review", "hand crop", "cropped by agent"]
     assert c["sheet.tif"]["warns"] == ["scale_unverified"]                                                 # the mark is a tag, not a second line
     assert c["fail.tif"]["tags"] == ["failed"] and c["fail.tif"]["warns"] == [scans[4]["error"]]
     assert c["fail.tif"]["img"] == "no outline: click to crop by hand" and c["wait.tif"]["img"] == "waiting for detection"
+    # the format pill: the detected format without a marker, a chosen item marked "by hand" and winning over the format
+    assert c["plain.tif"]["pill"] == ["600", "pill", "Kind 600: detected"]
+    assert c["go.tif"]["pill"] == ["Go", "pill", "Kind Go: detected"]
+    assert c["fixed.tif"]["pill"] == ["Go", "pill hand", "Kind Go: chosen by hand"]
+    assert c["renamed.tif"]["pill"] == ["Go", "pill hand", "Kind Go: chosen by hand"]
+    assert c["ticket.tif"]["pill"] == ["Other", "pill hand", "Kind Other: chosen by hand"]
+    assert c["sheet.tif"]["pill"] == ["600", "pill hand", "Kind 600: chosen by hand"]
+    assert c["agent.tif"]["pill"] == ["600", "pill hand", "Kind 600: chosen by an agent"]      # chosen: the same mark
+    assert c["mine.tif"]["pill"] == ["600", "pill hand", "Kind 600: chosen by hand"]
+    for k in ("fail.tif", "wait.tif", "old.tif", "lost.tif"):      # nothing known: no pill
+        assert c[k]["pill"] is None, k
+    assert not any(t.startswith("item") for card_ in c.values() for t in card_["tags"])
+    assert out["format_redraws"] is True
     o = out["opened"]
     assert o["fail.tif"] == {"url": "/fix#fail.tif", "shown": True, "msg": ""}                           # a failed scan opens on the fix page
     assert o["ticket.tif"]["shown"] is True and o["sheet.tif"]["url"] == "/fix#sheet.tif"
