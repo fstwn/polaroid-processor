@@ -8,6 +8,11 @@
   never used for tuning; checked against the 0.2 mm target. Never tune parameters on them.
 - tests/data/labels_samples.json: Go prints and printed 600 frames in the holder, and camera
   shots on white paper ($POLAROID_SAMPLES); each label carries its tolerance (tol_mm).
+- tests/data/labels_flatbed.json: flatbed scans of 600 prints on white paper ($POLAROID_FLATBED),
+  the user's corrected and hand-cropped outlines. Checked at the side midpoints, not at the
+  corners; tolerance per label (tol_mm).
+- tests/data/baseline_flatbed.json: the other scans of that batch with the detector's quads; a
+  no-worse set that may move at most tol_mm.
 
 Each test is skipped when its scans are not present.
 """
@@ -26,6 +31,9 @@ HOLDOUT = Path(__file__).parent / "data" / "labels_holdout.json"
 SAMPLES = Path(__file__).parent / "data" / "labels_samples.json"
 SAMPLES_ROOT = Path(os.environ.get("POLAROID_SAMPLES", "E:/POLAROID_PROCESSOR_SAMPLES"))
 LIBRARY = Path(os.environ.get("POLAROID_LIBRARY", "D:/11_pictures/Pictures"))
+FLATBED = Path(__file__).parent / "data" / "labels_flatbed.json"
+FLATBED_BASELINE = Path(__file__).parent / "data" / "baseline_flatbed.json"
+FLATBED_ROOT = Path(os.environ.get("POLAROID_FLATBED", "E:/03_POLAROID_PROCESSING/999999_Polaroids_Misc_2010er"))
 TOL_MM = 0.1
 HOLDOUT_TOL_MM = 0.2
 # input/ folders whose scans also live in the library with identical pixels (checked 2026-10-18)
@@ -91,6 +99,44 @@ def test_corners_match_sample_labels(rel, label, request):
         request.applymarker(pytest.mark.xfail(reason=f"known detector failure: {label['known_failure']}"))
     err_mm = _corner_errors_mm(path, label)
     assert err_mm.max() <= label["tol_mm"], f"{rel}: corner errors (mm) {np.round(err_mm, 3).tolist()}"
+
+
+def _side_shifts_mm(path: Path, label: dict) -> np.ndarray:
+    """Signed distance (top, right, bottom, left; outward positive) from the midpoint of each side
+    of the label to the midpoint of the detected side, measured square to the labelled side."""
+    truth = np.array(label["quad"], dtype=float)
+    quad = detect(load_rgb(str(path))).quad
+    mid = (truth + np.roll(truth, -1, axis=0)) / 2
+    along = np.roll(truth, -1, axis=0) - truth
+    normal = np.stack([along[:, 1], -along[:, 0]], axis=1) / np.linalg.norm(along, axis=1, keepdims=True)
+    normal *= np.sign(((mid - truth.mean(0)) * normal).sum(1, keepdims=True))
+    moved = (quad + np.roll(quad, -1, axis=0)) / 2 - mid
+    return (moved * normal).sum(1) / label["px_per_mm"]
+
+
+@pytest.mark.scans
+@pytest.mark.parametrize("rel,label", _labels(FLATBED) or NO_LABELS)
+def test_sides_match_flatbed_labels(rel, label, request):
+    """Compares side midpoints, not corners: the hand-placed lines are turned by up to about
+    0.24 deg against the visible edges, so the corners carry that rotation error and the
+    midpoints do not."""
+    path = FLATBED_ROOT / rel
+    if not path.exists():
+        pytest.skip(f"{rel} not present (set POLAROID_FLATBED)")
+    if label.get("known_failure"):
+        request.applymarker(pytest.mark.xfail(reason=f"known detector failure: {label['known_failure']}"))
+    off_mm = _side_shifts_mm(path, label)
+    assert np.abs(off_mm).max() <= label["tol_mm"], f"{rel}: side shifts (mm) {np.round(off_mm, 3).tolist()}"
+
+
+@pytest.mark.scans
+@pytest.mark.parametrize("rel,base", _labels(FLATBED_BASELINE) or NO_LABELS)
+def test_flatbed_scans_do_not_move(rel, base):
+    path = FLATBED_ROOT / rel
+    if not path.exists():
+        pytest.skip(f"{rel} not present (set POLAROID_FLATBED)")
+    moved_mm = _corner_errors_mm(path, base)
+    assert moved_mm.max() <= base["tol_mm"], f"{rel}: corners moved (mm) {np.round(moved_mm, 3).tolist()}"
 
 
 @pytest.mark.scans
