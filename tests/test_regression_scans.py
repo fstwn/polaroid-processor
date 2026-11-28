@@ -10,7 +10,8 @@
   shots on white paper ($POLAROID_SAMPLES); each label carries its tolerance (tol_mm).
 - tests/data/labels_flatbed.json: flatbed scans of 600 prints on white paper ($POLAROID_FLATBED),
   the user's corrected and hand-cropped outlines. Checked at the side midpoints, not at the
-  corners; tolerance per label (tol_mm).
+  corners; tolerance per label (tol_mm). The outline checked is the one a batch run proposes:
+  detection, then the size repair with the print size of the batch (from baseline_flatbed.json).
 - tests/data/baseline_flatbed.json: the other scans of that batch with the detector's quads; a
   no-worse set that may move at most tol_mm.
 
@@ -18,13 +19,17 @@ Each test is skipped when its scans are not present.
 """
 import json
 import os
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from polaroid_processor import detect, load_rgb
+from polaroid_processor.detection import quad_size
 from polaroid_processor.formats import POLAROID_600
+from polaroid_processor.pipeline import ReviewRules, size_refit
+from polaroid_processor.scale import Scale
 
 LABELS = Path(__file__).parent / "data" / "labels.json"
 HOLDOUT = Path(__file__).parent / "data" / "labels_holdout.json"
@@ -101,11 +106,24 @@ def test_corners_match_sample_labels(rel, label, request):
     assert err_mm.max() <= label["tol_mm"], f"{rel}: corner errors (mm) {np.round(err_mm, 3).tolist()}"
 
 
+@lru_cache(maxsize=None)
+def _flatbed_batch_size() -> tuple:
+    """Median print size (width, height) in px of the batch: what a batch run repairs against."""
+    return tuple(np.median([quad_size(np.array(b["quad"], float)) for _, b in _labels(FLATBED_BASELINE)], axis=0))
+
+
+def _flatbed_outline(path: Path, px_per_mm: float) -> np.ndarray:
+    rgb = load_rgb(str(path))
+    entry = {"detection": detect(rgb).to_dict()}
+    repaired = size_refit(entry, Scale(px_per_mm, "batch-median"), _flatbed_batch_size(), ReviewRules(), lambda: rgb)
+    return np.array(repaired[0] if repaired else entry["detection"]["quad"], dtype=float)
+
+
 def _side_shifts_mm(path: Path, label: dict) -> np.ndarray:
     """Signed distance (top, right, bottom, left; outward positive) from the midpoint of each side
     of the label to the midpoint of the detected side, measured square to the labelled side."""
     truth = np.array(label["quad"], dtype=float)
-    quad = detect(load_rgb(str(path))).quad
+    quad = _flatbed_outline(path, label["px_per_mm"])
     mid = (truth + np.roll(truth, -1, axis=0)) / 2
     along = np.roll(truth, -1, axis=0) - truth
     normal = np.stack([along[:, 1], -along[:, 0]], axis=1) / np.linalg.norm(along, axis=1, keepdims=True)
