@@ -1,5 +1,5 @@
 {
- "note": "The other scans of the same batch (not corrected by the user) with the quads the detector gave at fb5e6ff: a no-worse set, at most tol_mm of corner movement unless a change is shown to be better. Paths as in labels_flatbed.json.",
+ "note": "The other scans of the same batch (not corrected by the user) with the quads the detector gave at fb5e6ff: a no-worse set, at most tol_mm of corner movement unless a change is shown to be better. Paths as in labels_flatbed.json. Detector slice D2 changed seven entries, the round-frame prints, to the quads of the round-window outline. Right side, mm, outward positive: 47 -0.23, 58 -0.28, 86 -0.24, 87 -0.25, 88 -0.25, 90 -0.24, 92 -0.24. Why: the old outline sat at the outer end of the bright rim along that side; the user chose its inner start, the same line as their own lines on the corrected round prints.",
  "scans": {
   "150101_Polaroid_Misc_01.tif": {
    "quad": [
@@ -2204,20 +2204,20 @@
   "150101_Polaroid_Misc_47.tif": {
    "quad": [
     [
-     209.05,
-     145.12
+     209.25,
+     144.61
     ],
     [
-     3098.51,
-     205.56
+     3090.57,
+     206.23
     ],
     [
-     3034.6,
-     3717.97
+     3027.55,
+     3717.89
     ],
     [
-     151.4,
-     3659.91
+     151.32,
+     3659.85
     ]
    ],
    "px_per_mm": 32.81,
@@ -2314,20 +2314,20 @@
   "150101_Polaroid_Misc_58.tif": {
    "quad": [
     [
-     260.6,
-     201.73
+     260.47,
+     201.59
     ],
     [
-     3146.56,
-     245.32
+     3140.16,
+     245.34
     ],
     [
-     3109.77,
-     3757.67
+     3097.63,
+     3757.27
     ],
     [
-     218.81,
-     3716.43
+     219.29,
+     3716.63
     ]
    ],
    "px_per_mm": 32.81,
@@ -2644,20 +2644,20 @@
   "150101_Polaroid_Misc_86.tif": {
    "quad": [
     [
-     235.29,
-     202.62
+     235.52,
+     202.15
     ],
     [
-     3124.44,
-     190.8
+     3117.32,
+     191.55
     ],
     [
-     3150.04,
-     3704.69
+     3141.52,
+     3704.56
     ],
     [
-     264.82,
-     3719.62
+     264.92,
+     3719.78
     ]
    ],
    "px_per_mm": 32.81,
@@ -2666,20 +2666,20 @@
   "150101_Polaroid_Misc_87.tif": {
    "quad": [
     [
-     265.02,
-     215.85
+     265.17,
+     215.52
     ],
     [
-     3154.83,
-     233.94
+     3146.7,
+     234.34
     ],
     [
-     3143.37,
-     3746.05
+     3135.25,
+     3746.02
     ],
     [
-     257.12,
-     3729.35
+     257.04,
+     3729.37
     ]
    ],
    "px_per_mm": 32.81,
@@ -2688,20 +2688,20 @@
   "150101_Polaroid_Misc_88.tif": {
    "quad": [
     [
-     248.89,
-     221.64
+     248.98,
+     221.07
     ],
     [
-     3138.82,
-     222.82
+     3131.01,
+     223.48
     ],
     [
-     3152.77,
-     3733.39
+     3143.93,
+     3733.18
     ],
     [
-     265.72,
-     3737.02
+     265.71,
+     3737.16
     ]
    ],
    "px_per_mm": 32.81,
@@ -2710,20 +2710,20 @@
   "150101_Polaroid_Misc_90.tif": {
    "quad": [
     [
-     233.36,
-     224.12
+     233.27,
+     223.58
     ],
     [
-     3121.39,
-     197.58
+     3114.31,
+     198.42
     ],
     [
-     3165.88,
-     3711.65
+     3157.33,
+     3711.66
     ],
     [
-     276.19,
-     3737.65
+     276.35,
+     3737.69
     ]
    ],
    "px_per_mm": 32.81,
@@ -2732,20 +2732,20 @@
   "150101_Polaroid_Misc_92.tif": {
    "quad": [
     [
-     238.99,
-     168.69
+     239.05,
+     168.25
     ],
     [
-     3127.61,
-     199.68
+     3119.57,
+     200.21
     ],
     [
-     3103.6,
-     3710.67
+     3095.6,
+     3710.29
     ],
     [
      214.32,
-     3683.92
+     3684.14
     ]
    ],
    "px_per_mm": 32.81,
