@@ -4,6 +4,35 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Polaroid</title>
+<script id="theme">
+// The theme, set before the first paint. This block is the same in app/static/index.html and review/static/index.html.
+// The choice ("light", "dark" or "system", the default: the system's setting, also when it changes) is kept in the
+// browser's localStorage: app-wide, not per project. A choice made in another document of the same origin (the app
+// around the fix page, a second tab) arrives as a storage event.
+(function () {
+  "use strict";
+  var KEY = "polaroid-theme";
+  var os = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+  var kept = null;      // a choice the browser would not store: this page only
+  function choice() {
+    var c = kept;
+    try { c = c || window.localStorage.getItem(KEY); } catch (e) { /* storage blocked */ }
+    return c === "light" || c === "dark" ? c : "system";
+  }
+  function apply() {
+    var c = choice();
+    document.documentElement.setAttribute("data-theme", c !== "system" ? c : os && os.matches ? "light" : "dark");
+  }
+  function set(c) {
+    try { window.localStorage.setItem(KEY, c); kept = null; } catch (e) { kept = c; }
+    apply();
+  }
+  if (os && os.addEventListener) os.addEventListener("change", apply);
+  window.addEventListener("storage", apply);
+  window.polaroidTheme = { choice: choice, set: set };
+  apply();
+})();
+</script>
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
@@ -12,6 +41,11 @@
   <span id="where" class="where"></span>
   <span class="spacer"></span>
   <span id="actions"></span>
+  <span class="theme" role="group" aria-label="Theme">
+    <button id="theme-light" title="Light theme">Light</button>
+    <button id="theme-dark" title="Dark theme">Dark</button>
+    <button id="theme-system" title="Follow the system's setting">System</button>
+  </span>
 </header>
 <div id="msg" role="alert"></div>
 

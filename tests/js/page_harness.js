@@ -5,10 +5,47 @@
 // turns \r\n into \n as a browser does, a <select> (#s-profile) that keeps a value only when an option has it, a
 // fetch that records the settings POST bodies and answers from the scenario's `settings` / `profiles` (or refuses a
 // save with `refuse`), iframes with a window of their own that records what is posted to it, window listeners the
-// scenario can fire, and a history that only records (a scenario delivers the popstate itself).
+// scenario can fire, and a history that only records (a scenario delivers the popstate itself). The theme script of
+// app/static/index.html runs before app.js, and themePage runs the one of another page of the same origin (the fix page):
+// the pages share one localStorage, whose changes reach the others as storage events, and one system setting.
 "use strict";
 const fs = require("fs");
+const path = require("path");
 const vm = require("vm");
+
+const STATIC = path.join(__dirname, "..", "..", "src", "polaroid_processor");
+const APP_PAGE = path.join(STATIC, "app", "static", "index.html");
+const FIX_PAGE = path.join(STATIC, "review", "static", "index.html");
+const input = process.argv[4] ? JSON.parse(process.argv[4]) : undefined;
+const store = new Map(Object.entries((input && input.storage) || {}));      // the origin's localStorage
+const os = { light: !!(input && input.os_light), blocked: !!(input && input.blocked), pages: [] };
+// what a page needs for the theme: its window's matchMedia and localStorage, and a <html> element
+function themeParts() {
+  const page = { media: [], storage: [], attrs: {} };
+  os.pages.push(page);
+  const tell = () => { for (const p of os.pages) if (p !== page) for (const fn of p.storage) fn({ key: "polaroid-theme" }); };
+  const refuse = () => { if (os.blocked) throw new Error("storage is blocked"); };
+  page.window = {
+    matchMedia(q) {
+      return { get matches() { return q === "(prefers-color-scheme: light)" && os.light; },
+               addEventListener(type, fn) { if (type === "change") page.media.push(fn); } };
+    },
+    localStorage: {
+      getItem(k) { refuse(); return store.has(k) ? store.get(k) : null; },
+      setItem(k, v) { refuse(); store.set(k, String(v)); tell(); },
+    },
+  };
+  page.documentElement = { setAttribute(k, v) { page.attrs[k] = v; } };
+  return page;
+}
+const themeScript = (file) => /<script id="theme">\n([\s\S]*?)<\/script>/.exec(fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n"))[1];
+// a page of the same origin that has only its theme script: what its <html> says
+function themePage(file) {
+  const page = themeParts();
+  page.window.addEventListener = (type, fn) => { if (type === "storage") page.storage.push(fn); };
+  vm.runInContext(themeScript(file), vm.createContext({ window: page.window, document: { documentElement: page.documentElement } }));
+  return page;
+}
 
 const els = new Map();
 const classes = new Map();
@@ -296,6 +333,43 @@ SCENARIOS.settings_save = {
   },
 };
 
+// the header's Light / Dark / System, and the fix page that is open inside the app
+SCENARIOS.theme = {
+  settings: BASE,
+  async run(h) {
+    const app = h.page;
+    const buttons = () => ["light", "dark", "system"].filter((t) => h.classes("theme-" + t).has("on"));
+    const pressed = () => ["light", "dark", "system"].map((t) => h.el("theme-" + t).attrs["aria-pressed"]);
+    const state = (extra) => ({ app: app.attrs["data-theme"], on: buttons(), pressed: pressed(),
+                                stored: store.get("polaroid-theme") || null, ...extra });
+    const system = (light) => { os.light = light; for (const p of os.pages) for (const fn of p.media) fn(); };
+    await h.settle();
+    const fix = themePage(FIX_PAGE);
+    const look = () => state({ fix: fix.attrs["data-theme"] });
+    const out = { start: look() };
+    system(true);
+    out.os_light = look();
+    system(false);
+    out.os_dark = look();
+    h.el("theme-light").onclick();
+    out.light = look();
+    system(true);
+    system(false);
+    out.light_os_dark = look();
+    h.el("theme-dark").onclick();
+    out.dark = look();
+    system(true);
+    out.dark_os_light = look();
+    out.new_frame = themePage(FIX_PAGE).attrs["data-theme"];      // a page opened later reads the choice at once
+    h.el("theme-system").onclick();
+    out.system = look();
+    const other = themePage(APP_PAGE);                             // a second tab of the app chooses
+    other.window.polaroidTheme.set("dark");
+    out.other_tab = look();
+    return out;
+  },
+};
+
 const sent = [], listeners = {};
 const history = { state: null, backs: 0, replaceState() {}, pushState(s) { this.state = s; }, back() { this.backs += 1; } };
 let scenario = null;
@@ -313,17 +387,25 @@ async function fetch(path, opt) {
   return { ok: true, status: 200, json: async () => body };
 }
 const search = (SCENARIOS[process.argv[3]] || {}).search || "";
+const appPage = themeParts();
+document.documentElement = appPage.documentElement;
+const win = Object.assign(appPage.window, {
+  addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); if (type === "storage") appPage.storage.push(fn); },
+  location: { search, pathname: "/" },
+});
 const ctx = vm.createContext({
-  document, window: { addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); }, location: { search, pathname: "/" } },
+  document, window: win,
   location: { search, pathname: "/" }, history,
   URLSearchParams, fetch, setTimeout, clearTimeout, setInterval() { return 0; }, clearInterval() {}, console,
   requestAnimationFrame() {}, getComputedStyle() { return {}; }, navigator: {}, EventSource: function () {},
 });
+vm.runInContext(themeScript(APP_PAGE), ctx, { filename: "theme.js" });
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), ctx, { filename: "app.js" });
 
 scenario = SCENARIOS[process.argv[3]];
 if (!scenario) { console.error("unknown scenario " + process.argv[3]); process.exit(2); }
 const helpers = {
+  page: appPage,
   call: (code) => vm.runInContext(code, ctx),
   el: (id) => document.getElementById(id),
   classes: (id) => classes.get(id),
@@ -335,5 +417,4 @@ const helpers = {
   popstate: () => { history.state = null; for (const fn of listeners.popstate || []) fn({}); },
   settle: () => new Promise((r) => setTimeout(r, 20)),
 };
-const input = process.argv[4] ? JSON.parse(process.argv[4]) : undefined;
 scenario.run(helpers, input).then((out) => console.log(JSON.stringify(out)), (e) => { console.error("harness error:", e); process.exit(1); });

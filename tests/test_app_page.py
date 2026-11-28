@@ -1,7 +1,9 @@
 """The app's page code (``app/static/app.js``) run for real in Node, against a small DOM stub (``tests/js/page_harness.js``):
 what the settings panel sends on a save and what a save does to the panel, the scanner profile dropdown, the grid cards
-and the fix page's frame. Skipped without ``node`` on the PATH."""
+the fix page's frame and the Light / Dark / System theme; and that both pages keep their colours in variables. The tests
+that run page code are skipped without ``node`` on the PATH."""
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -9,13 +11,18 @@ from pathlib import Path
 import pytest
 
 NODE = shutil.which("node")
-pytestmark = pytest.mark.skipif(NODE is None, reason="node is not on the PATH")
 
 HARNESS = Path(__file__).parent / "js" / "page_harness.js"
-APP_JS = Path(__file__).parent.parent / "src" / "polaroid_processor" / "app" / "static" / "app.js"
+SRC = Path(__file__).parent.parent / "src" / "polaroid_processor"
+APP_JS = SRC / "app" / "static" / "app.js"
+APP_CSS = SRC / "app" / "static" / "app.css"
+APP_PAGE = SRC / "app" / "static" / "index.html"
+FIX_PAGE = SRC / "review" / "static" / "index.html"
 
 
 def run_page(scenario, data=None, js=APP_JS):
+    if NODE is None:
+        pytest.skip("node is not on the PATH")
     cmd = [NODE, str(HARNESS), str(js), scenario] + ([json.dumps(data)] if data is not None else [])
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=60, encoding="utf-8")
     assert p.returncode == 0, p.stderr
@@ -212,3 +219,93 @@ def test_save_closes_the_panel_a_refused_save_keeps_it_and_close_drops_edits():
     assert out["refused"]["msg"] == "Settings not saved: title: too long"
     assert out["closed"]["hidden"] is True and out["closed"]["posts"] == 2                                # Close sends nothing
     assert out["reopened"]["hidden"] is False and out["reopened"]["margin"] == "0.1"                      # the stored value again
+
+
+# --------------------------------------------------------------------------- the theme
+def theme(app, fix, on, stored):
+    return {"app": app, "fix": fix, "on": [on], "pressed": [str(t == on).lower() for t in ("light", "dark", "system")], "stored": stored}
+
+
+def test_system_is_the_default_and_follows_the_system_setting_in_the_app_and_the_fix_page():
+    out = run_page("theme")
+    assert out["start"] == theme("dark", "dark", "system", None)
+    assert out["os_light"] == theme("light", "light", "system", None)
+    assert out["os_dark"] == theme("dark", "dark", "system", None)
+
+
+def test_the_toggle_is_remembered_and_the_open_fix_page_follows_it():
+    out = run_page("theme")
+    assert out["light"] == out["light_os_dark"] == theme("light", "light", "light", "light")      # the system no longer counts
+    assert out["dark"] == out["dark_os_light"] == theme("dark", "dark", "dark", "dark")
+    assert out["new_frame"] == "dark"
+    assert out["system"] == theme("light", "light", "system", "system")                           # the system is light by now
+    assert out["other_tab"] == theme("dark", "dark", "dark", "dark")
+
+
+@pytest.mark.parametrize("stored, light, shown, on", [("light", False, "light", "light"), ("dark", True, "dark", "dark"),
+                                                     ("system", True, "light", "system"), ("nonsense", False, "dark", "system")])
+def test_a_stored_choice_is_applied_on_load(stored, light, shown, on):
+    out = run_page("theme", {"storage": {"polaroid-theme": stored}, "os_light": light})["start"]
+    assert (out["app"], out["fix"], out["on"]) == (shown, shown, [on])
+
+
+def test_without_storage_the_toggle_still_works_on_its_own_page():
+    out = run_page("theme", {"blocked": True, "os_light": True})
+    assert (out["start"]["app"], out["start"]["on"]) == ("light", ["system"])
+    assert (out["dark"]["app"], out["dark"]["on"], out["dark"]["stored"]) == ("dark", ["dark"], None)
+
+
+def test_both_pages_set_the_theme_before_the_first_paint_with_the_same_script():
+    blocks = []
+    for page in (APP_PAGE, FIX_PAGE):
+        html = page.read_text(encoding="utf-8")
+        m = re.search(r'<script id="theme">.*?</script>', html, re.S)
+        assert m and m.end() < html.index("<body") and m.start() < html.index("<style" if page == FIX_PAGE else "<link")
+        blocks.append(m.group(0))
+    assert blocks[0] == blocks[1]
+
+
+# --------------------------------------------------------------------------- colours only in the variable blocks
+BLOCKS = re.compile(r'^:root(?:\[data-theme="light"\])? \{.*?^\}', re.S | re.M)
+COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}(?![\w-])|\b(?:rgba?|hsla?)\(|(?<![\w-])(?:white|black|red|green|blue|yellow|orange|gr[ae]y|silver|"
+                    r"cyan|magenta)(?![\w-])")
+
+
+def styles(page):
+    """The colour-carrying text of a page: its style sheet, ``style=`` attributes and ``style.…`` assignments of its script."""
+    text = page.read_text(encoding="utf-8")
+    if page.suffix == ".css":
+        return [text]
+    if page.suffix == ".js":
+        return re.findall(r"\.style\.\w+\s*=[^;\n]*", text) + re.findall(r'style: *"[^"]*"', text)
+    return (re.findall(r"<style>(.*?)</style>", text, re.S) + re.findall(r'style="([^"]*)"', text)
+            + re.findall(r"\.style\.\w+\s*=[^;\n]*", text))
+
+
+def declarations(css):
+    """Without comments and selectors: only what stands to the right of a colon."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    return re.findall(r"(?<=:)[^;{}]*(?=[;}]|$)", css)
+
+
+@pytest.mark.parametrize("page", [APP_CSS, APP_PAGE, APP_JS, FIX_PAGE], ids=lambda p: f"{p.parent.parent.name}-{p.name}")
+def test_no_hard_coded_colour_outside_the_variable_blocks(page):
+    for part in styles(page):
+        rest = BLOCKS.sub("", part)
+        found = [v.strip() for v in declarations(rest) if COLOUR.search(re.sub(r"var\(--[\w-]+\)", "", v))]
+        assert not found, found
+
+
+def test_the_colour_scan_finds_a_hard_coded_colour():
+    assert COLOUR.search(" #2b2e37") and COLOUR.search(" 1px solid white") and COLOUR.search(" rgba(0,0,0,.6)")
+    assert declarations(".a { color: #fff; } /* #000 */ #bad { margin: 0 }") == [" #fff", " 0 "]
+
+
+@pytest.mark.parametrize("page", [APP_CSS, FIX_PAGE], ids=["app", "fix"])
+def test_the_light_palette_gives_every_ui_colour_a_value_and_is_never_pure_white(page):
+    dark, light = [dict(re.findall(r"(--[\w-]+): *([^;]+);", b)) for b in BLOCKS.findall(styles(page)[0])]
+    # the overlay lines stay; --pill-hand is --blue in both
+    assert set(dark) - set(light) <= {"--cyan", "--magenta", "--mark-green", "--pill-hand"}
+    assert set(light) <= set(dark)
+    assert dark.get("--pill-hand", "var(--blue)") == "var(--blue)"
+    assert not any(re.fullmatch(r"#f{3}(?:f{3})?|white", v.strip(), re.I) for v in light.values())

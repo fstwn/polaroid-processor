@@ -5,11 +5,66 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Polaroid review</title>
 <!--polaroid-config-->
+<script id="theme">
+// The theme, set before the first paint. This block is the same in app/static/index.html and review/static/index.html.
+// The choice ("light", "dark" or "system", the default: the system's setting, also when it changes) is kept in the
+// browser's localStorage: app-wide, not per project. A choice made in another document of the same origin (the app
+// around the fix page, a second tab) arrives as a storage event.
+(function () {
+  "use strict";
+  var KEY = "polaroid-theme";
+  var os = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+  var kept = null;      // a choice the browser would not store: this page only
+  function choice() {
+    var c = kept;
+    try { c = c || window.localStorage.getItem(KEY); } catch (e) { /* storage blocked */ }
+    return c === "light" || c === "dark" ? c : "system";
+  }
+  function apply() {
+    var c = choice();
+    document.documentElement.setAttribute("data-theme", c !== "system" ? c : os && os.matches ? "light" : "dark");
+  }
+  function set(c) {
+    try { window.localStorage.setItem(KEY, c); kept = null; } catch (e) { kept = c; }
+    apply();
+  }
+  if (os && os.addEventListener) os.addEventListener("change", apply);
+  window.addEventListener("storage", apply);
+  window.polaroidTheme = { choice: choice, set: set };
+  apply();
+})();
+</script>
 <style>
+/* Every colour is a variable of one of the two blocks below: dark, then light (data-theme is set by the script above). */
 :root {
-  --bg: #15161a; --panel: #1e2026; --line: #343740; --text: #e6e7ea; --dim: #9a9ea8;
-  --green: #28e628; --cyan: #00dcff; --magenta: #ff00ff; --amber: #ffc83d; --red: #ff6b6b; --blue: #6aa8ff;
+  --bg: #15161a; --panel: #1e2026; --line: #343740; --line-soft: #2a2d35; --text: #e6e7ea; --dim: #9a9ea8;
+  --green: #28e628; --amber: #ffc83d; --red: #ff6b6b; --blue: #6aa8ff;
+  --btn: #2b2e37; --btn-hover: #363a45; --row-cur: #2f3440;
+  --primary: #1f6b1f; --primary-line: #2c8f2c; --primary-hover: #268526;
+  --warn: #6b4e12; --warn-line: #94701c; --warn-hover: #85621a;
+  --win: #0e4a57; --win-line: #1b7f93; --win-hover: #146072; --on-line: #00dcff;
+  --msg-bg: #4a1f1f; --info-bg: #1f3a4a; --scrim: rgba(0, 0, 0, .6);
+  /* the image area: the stage around the tiles, the backdrop of the scan and of a tile, and what is written on them */
+  --stage: #15161a; --stage-text: #9a9ea8; --stage-focus: #6aa8ff; --shot: #0d0e11; --cell: #000;
+  --cap-bg: rgba(0, 0, 0, .72); --cap-text: #ddd; --over-text: #9a9ea8; --over-strong: #e6e7ea; --over-amber: #ffc83d;
+  --zoom-bg: rgba(0, 0, 0, .88);
+  /* the overlay lines, the same in both themes; --legend-bg is behind the words and the swatch that name them */
+  --cyan: #00dcff; --magenta: #ff00ff; --mark-green: #28e628; --legend-bg: transparent;
   font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+/* light: off-white, never pure white; the image area stays mid or dark grey so black frames still read */
+:root[data-theme="light"] {
+  --bg: #f3f1ec; --panel: #faf9f5; --line: #cfcbc0; --line-soft: #e4e0d7; --text: #1f2023; --dim: #5a5d64;
+  --green: #1a6b1a; --amber: #855400; --red: #b3261e; --blue: #1b58ad;
+  --btn: #ebe8e0; --btn-hover: #dfdbd1; --row-cur: #dbe2ee;
+  --primary: #cde7c6; --primary-line: #3f7f3a; --primary-hover: #bcdeb3;
+  --warn: #f3dfaa; --warn-line: #8f6b12; --warn-hover: #ecd38e;
+  --win: #c3e5ee; --win-line: #14697b; --win-hover: #addae6; --on-line: #006679;
+  --msg-bg: #f7dcd9; --info-bg: #dae7f7; --scrim: rgba(45, 42, 36, .5);
+  --stage: #6b6c70; --stage-text: #faf9f5; --stage-focus: #d6e4ff; --shot: #4a4b50; --cell: #4a4b50;
+  --cap-bg: rgba(0, 0, 0, .72); --cap-text: #ddd; --over-text: #d0d2d7; --over-strong: #f3f1ec; --over-amber: #ffc83d;
+  --zoom-bg: rgba(0, 0, 0, .95);      /* a light page shows through more */
+  --legend-bg: #26272b;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
@@ -19,29 +74,29 @@ header { grid-column: 1 / 3; display: flex; align-items: center; gap: 14px; padd
 header h1 { font-size: 15px; margin: 0; font-weight: 600; white-space: nowrap; }
 header .out { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 header .pos { color: var(--dim); white-space: nowrap; }
-main { overflow: auto; padding: 12px; }
+main { overflow: auto; padding: 12px; background: var(--stage); }
 aside { overflow: auto; border-left: 1px solid var(--line); background: var(--panel); padding: 12px; display: flex; flex-direction: column; gap: 12px; }
-button { font: inherit; color: var(--text); background: #2b2e37; border: 1px solid var(--line); border-radius: 6px;
+button { font: inherit; color: var(--text); background: var(--btn); border: 1px solid var(--line); border-radius: 6px;
   padding: 7px 12px; cursor: pointer; }
-button:hover:not(:disabled) { background: #363a45; }
+button:hover:not(:disabled) { background: var(--btn-hover); }
 button:disabled { opacity: .4; cursor: default; }
-button.primary { background: #1f6b1f; border-color: #2c8f2c; }
-button.primary:hover:not(:disabled) { background: #268526; }
-button.warn { background: #6b4e12; border-color: #94701c; }
-button.warn:hover:not(:disabled) { background: #85621a; }
-button.win { background: #0e4a57; border-color: #1b7f93; }
-button.win:hover:not(:disabled) { background: #146072; }
-button.on { outline: 2px solid var(--cyan); outline-offset: -2px; }
+button.primary { background: var(--primary); border-color: var(--primary-line); }
+button.primary:hover:not(:disabled) { background: var(--primary-hover); }
+button.warn { background: var(--warn); border-color: var(--warn-line); }
+button.warn:hover:not(:disabled) { background: var(--warn-hover); }
+button.win { background: var(--win); border-color: var(--win-line); }
+button.win:hover:not(:disabled) { background: var(--win-hover); }
+button.on { outline: 2px solid var(--on-line); outline-offset: -2px; }
 button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 
 #grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-width: 1480px; margin: 0 auto; }
-.cell { position: relative; aspect-ratio: 1; background: #000; border: 1px solid var(--line); border-radius: 4px;
+.cell { position: relative; aspect-ratio: 1; background: var(--cell); border: 1px solid var(--line); border-radius: 4px;
   display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .cell canvas { display: block; touch-action: none; cursor: zoom-in; }
-.cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 6px; background: rgba(0,0,0,.72);
-  font: 12px ui-monospace, Consolas, monospace; color: #ddd; pointer-events: none; display: flex; justify-content: space-between; }
-.cap .moved { color: var(--amber); }
-.cell .busy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--dim); pointer-events: none; }
+.cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 6px; background: var(--cap-bg);
+  font: 12px ui-monospace, Consolas, monospace; color: var(--cap-text); pointer-events: none; display: flex; justify-content: space-between; }
+.cap .moved { color: var(--over-amber); }
+.cell .busy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--over-text); pointer-events: none; }
 
 .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); }
 .badge.needs_review { color: var(--amber); border-color: var(--amber); }
@@ -56,47 +111,53 @@ ul.warn li.hint { color: var(--amber); }
 .row button { flex: 1 1 auto; }
 .dim { color: var(--dim); }
 #winbox .st { margin-bottom: 6px; word-break: break-word; }
-#winbox .sw { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--cyan); border-radius: 2px; margin-right: 6px; }
-#msg { padding: 8px 10px; border-radius: 6px; background: #4a1f1f; border: 1px solid var(--red); display: none; word-break: break-word; }
-#msg.info { background: #1f3a4a; border-color: var(--blue); }
+#winbox .sw { display: inline-block; width: 10px; height: 10px; background: var(--legend-bg); border: 2px solid var(--cyan); border-radius: 2px; margin-right: 6px; }
+#msg { padding: 8px 10px; border-radius: 6px; background: var(--msg-bg); border: 1px solid var(--red); display: none; word-break: break-word; }
+#msg.info { background: var(--info-bg); border-color: var(--blue); }
 #list { overflow: auto; max-height: 40vh; border: 1px solid var(--line); border-radius: 6px; }
-#list div { padding: 3px 8px; cursor: pointer; display: flex; gap: 6px; align-items: baseline; border-bottom: 1px solid #2a2d35; }
+#list div { padding: 3px 8px; cursor: pointer; display: flex; gap: 6px; align-items: baseline; border-bottom: 1px solid var(--line-soft); }
 #list div:last-child { border-bottom: 0; }
-#list div:hover { background: #2a2d35; }
-#list div.cur { background: #2f3440; }
+#list div:hover { background: var(--line-soft); }
+#list div.cur { background: var(--row-cur); }
 #list .mark { width: 14px; text-align: center; flex: none; }
 #list .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .mark.confirmed, .mark.fixed { color: var(--green); }
 .mark.skipped { color: var(--dim); }
-#empty { text-align: center; color: var(--dim); padding: 80px 20px; display: none; }
+#empty { text-align: center; color: var(--stage-text); padding: 80px 20px; display: none; }
 #place { display: flex; align-items: center; justify-content: center; }
 #place[hidden] { display: none; }
-#pcanvas { display: block; touch-action: none; background: #000; border: 1px solid var(--line); border-radius: 4px; outline: none; }
-#pcanvas:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+#pcanvas { display: block; touch-action: none; background: var(--shot); border: 1px solid var(--line); border-radius: 4px; outline: none; }
+#pcanvas:focus-visible { outline: 2px solid var(--stage-focus); outline-offset: 2px; }
 #cropbox .st { margin: 4px 0 6px; word-break: break-word; }
 #cropbox label { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
-#cropbox select, #cropbox input { font: inherit; color: var(--text); background: #2b2e37; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+#cropbox select, #cropbox input { font: inherit; color: var(--text); background: var(--btn); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
 #cropbox input[type=number] { width: 96px; }
 #cropbox label[hidden], #cropbox #hint[hidden] { display: none; }
 #hint { margin-top: 8px; color: var(--amber); word-break: break-word; }
 #list .tag { flex: none; font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 8px; padding: 0 5px; }
 #list .tag.agent { color: var(--amber); border-color: var(--amber); }
 
-#takedlg { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; align-items: center; justify-content: center; z-index: 20; }
+#takedlg { position: fixed; inset: 0; background: var(--scrim); display: none; align-items: center; justify-content: center; z-index: 20; }
 #takedlg .dlg { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px; max-width: 420px; }
 #takedlg p { margin: 0 0 12px; }
 #cropbox .err { color: var(--red); margin-top: 4px; word-break: break-word; }
 #cropbox input.bad { border-color: var(--red); }
-#discard { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; align-items: center; justify-content: center; z-index: 20; }
+#discard { position: fixed; inset: 0; background: var(--scrim); display: none; align-items: center; justify-content: center; z-index: 20; }
 #discard .dlg { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px; max-width: 360px; }
 #discard p { margin: 0 0 12px; }
-#zoom { position: fixed; inset: 0; background: rgba(0,0,0,.88); display: none; flex-direction: column; align-items: center;
+#zoom { position: fixed; inset: 0; background: var(--zoom-bg); display: none; flex-direction: column; align-items: center;
   justify-content: center; gap: 8px; z-index: 10; }
-#zoom .bar { display: flex; gap: 14px; align-items: center; color: var(--dim); font: 13px ui-monospace, Consolas, monospace; }
-#zoom .bar b { color: var(--text); }
-#zoomwrap { background: #000; border: 1px solid var(--line); }
+#zoom .bar { display: flex; gap: 14px; align-items: center; color: var(--over-text); font: 13px ui-monospace, Consolas, monospace; }
+#zoom .bar b { color: var(--over-strong); }
+#zoom kbd { color: var(--text); }
+#zoomwrap { background: var(--cell); border: 1px solid var(--line); }
 #zoomwrap canvas { display: block; touch-action: none; cursor: crosshair; }
-kbd { background: #2b2e37; border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font: 12px ui-monospace, Consolas, monospace; }
+kbd { background: var(--btn); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font: 12px ui-monospace, Consolas, monospace; }
+/* the words of the help that name an overlay colour */
+.lg { background: var(--legend-bg); border-radius: 3px; padding: 0 3px; }
+.lg.magenta { color: var(--magenta); }
+.lg.green { color: var(--mark-green); }
+.lg.cyan { color: var(--cyan); }
 
 @media (max-width: 900px) {
   body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; height: auto; }      /* minmax(0, ..): a long output path in the header must not widen the page */
@@ -185,13 +246,13 @@ kbd { background: #2b2e37; border: 1px solid var(--line); border-radius: 4px; pa
     </div>
   </div>
   <div class="dim" id="placehelp" hidden>
-    <b>Place:</b> drag the rectangle to move it, its <span style="color:var(--magenta)">corners</span> or <span style="color:var(--green)">sides</span>
+    <b>Place:</b> drag the rectangle to move it, its <span class="lg magenta">corners</span> or <span class="lg green">sides</span>
     to resize it, the round handle above the top edge (or the Rotation field) to turn it, or drag on empty area to draw a new one. With 600 or Go it keeps
     the proportions of that print. <b>Fine-tune</b> then moves each corner on its own. Save works from both steps.
   </div>
   <div class="dim" id="finehelp">
-    Drag a <span style="color:var(--magenta)">magenta corner</span> or the <span style="color:var(--green)">green grip</span>
-    on an edge tile onto the print edge.<span id="winhelp" hidden> With a photo crop on, the <span style="color:var(--cyan)">cyan</span> line is the
+    Drag a <span class="lg magenta">magenta corner</span> or the <span class="lg green">green grip</span>
+    on an edge tile onto the print edge.<span id="winhelp" hidden> With a photo crop on, the <span class="lg cyan">cyan</span> line is the
     photo window: switch to <b>Photo window</b> and drag its corners onto the picture's edge.</span> Click a tile to enlarge it: arrow keys move 1&nbsp;px,
     <kbd>Shift</kbd> + arrow 10&nbsp;px, <kbd>Esc</kbd> closes.
   </div>
@@ -855,8 +916,7 @@ function drawPlace() {
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   const ctx = cv.getContext("2d"), pad = PAD * dpr, sw = w - 2 * pad, sh = h - 2 * pad;
   const X = (x) => pad + x * sw / W, Y = (y) => pad + y * sh / H;
-  ctx.fillStyle = "#0d0e11";
-  ctx.fillRect(0, 0, w, h);
+  ctx.clearRect(0, 0, w, h);      // around the scan: the canvas's CSS background, which follows the theme
   ctx.fillStyle = "#000";
   ctx.fillRect(pad, pad, sw, sh);
   const img = cur.imgs.overview;
@@ -1513,9 +1573,8 @@ function hashKey() {
 window.addEventListener("hashchange", async () => {
   const want = hashKey();
   const i = S.scans.findIndex((s) => s.key === want);
-  if (i < 0) return;
-  await go(i);
-  const shown = S.scans[S.idx];      // not loaded (a save runs, or "Stay"): the address names the shown scan again
+  if (i >= 0) await go(i);
+  const shown = S.scans[S.idx];      // not loaded (no such scan, a save runs, or "Stay"): the address names the shown scan again
   if (shown && hashKey() !== shown.key) history.replaceState(null, "", "#" + encodeURIComponent(shown.key));
 });
 // The standalone page asks the browser before it is left with unsaved drags. Inside the app the page is

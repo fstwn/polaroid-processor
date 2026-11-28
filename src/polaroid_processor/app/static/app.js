@@ -635,6 +635,20 @@ async function tick(now) {
   S.timer = setTimeout(tick, busy ? 1000 : 2500);
 }
 
+// ---------------------------------------------------------------- theme
+// The toggle in the header; the theme itself is the script in index.html (the fix page has the same one)
+const THEMES = ["light", "dark", "system"];
+function showTheme() {
+  const now = window.polaroidTheme.choice();
+  for (const t of THEMES) {
+    $("theme-" + t).classList.toggle("on", t === now);
+    $("theme-" + t).setAttribute("aria-pressed", String(t === now));
+  }
+}
+for (const t of THEMES) $("theme-" + t).onclick = () => { window.polaroidTheme.set(t); showTheme(); };
+window.addEventListener("storage", showTheme);      // chosen in another tab
+showTheme();
+
 // ---------------------------------------------------------------- start
 (async function init() {
   const cur = await guarded(() => api("/api/project"));

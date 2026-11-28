@@ -120,18 +120,26 @@ SAVE_OK = {"POST /api/scans/ticket.tif/save": {"body": failed(status="ok", quad=
 
 def test_an_untouched_start_rectangle_is_saved_as_a_first_crop_named_other():
     out = run({"routes": routes(failed(), extra=SAVE_OK), "hash": "ticket.tif", "embed": True,
-               "steps": ['$("save").click(); await new Promise(r => setTimeout(r, 30)); return $("msg").textContent;']})
+               "steps": ['$("save").click(); await idle(); return $("msg").textContent;']})
     (post,) = posts(out)
     assert post["path"] == "/api/scans/ticket.tif/save"
     assert post["body"] == {"corners": {"tl": [160, 200], "tr": [1440, 200], "br": [1440, 1800], "bl": [160, 1800]}, "item": "other"}
     assert out["results"][0].startswith("Saved ticket.tif") and out["posted"] == [{"type": "fix-saved", "key": "ticket.tif"}]
 
 
+def test_the_harness_waits_for_slow_tiles_and_not_for_a_fixed_time():
+    """On a loaded machine the first scan's tiles landed after a step's Save, and loadScan's end then cleared the message
+    of the save. The harness waits until no load is pending, however long the loads take."""
+    out = run({"routes": routes(failed(), extra=SAVE_OK), "hash": "ticket.tif", "embed": True, "image_ms": 150,
+               "steps": ['$("save").click(); await idle(); return $("msg").textContent;']})
+    assert out["results"][0].startswith("Saved ticket.tif")
+
+
 def test_a_placed_rotated_rectangle_goes_with_the_item_and_the_own_ppi():
     steps = ["""
       const g = geom(); setRect(rotateRect(currentRect(), 6.4, {max: g.max, W: g.W, H: g.H}));
       $("ppi").value = "800"; $("ppi").fire("input");
-      $("save").click(); await new Promise(r => setTimeout(r, 30));
+      $("save").click(); await idle();
       return {dirtyAfter: isDirty(), msg: $("msg").textContent};"""]
     out = run({"routes": routes(failed(), extra=SAVE_OK), "hash": "ticket.tif", "embed": True, "steps": steps})
     (post,) = posts(out)
@@ -146,9 +154,9 @@ def test_a_refused_save_shows_the_message_and_loses_no_edit():
                                                   SAVE_OK["POST /api/scans/ticket.tif/save"]]}
     steps = ["""
       S.cur.quad = [[100,100],[1000,100],[500,300],[100,1000]]; S.cur.touched = true; S.cur.item.kind = "600"; renderSide(); updateButtons();
-      $("save").click(); await new Promise(r => setTimeout(r, 30));
+      $("save").click(); await idle();
       return {msg: $("msg").textContent, info: $("msg").className, quad: S.cur.quad, item: S.cur.item, dirty: isDirty(), busy: S.busy, save: $("save").disabled};""",
-             """$("save").click(); await new Promise(r => setTimeout(r, 30)); return $("msg").textContent;"""]
+             """$("save").click(); await idle(); return $("msg").textContent;"""]
     out = run({"routes": routes(failed(), extra=refused), "hash": "ticket.tif", "embed": True, "steps": steps})
     first = out["results"][0]
     assert first["msg"] == "Not saved: crop must be convex: the corner br bends the wrong way" and first["info"] == ""
@@ -160,9 +168,9 @@ def test_a_refused_save_shows_the_message_and_loses_no_edit():
 
 def test_an_item_alone_is_saved_on_a_detected_scan_and_only_the_changed_part_is_sent():
     ok = {"POST /api/scans/p0.tif/save": {"body": detected(item={"kind": "go", "agent_crop": False})}}
-    steps = ["""const sel = $("item"); sel.value = "go"; sel.fire("change"); await new Promise(r => setTimeout(r, 30));
+    steps = ["""const sel = $("item"); sel.value = "go"; sel.fire("change"); await idle();
       const r = {dirty: isDirty(), save: $("save").disabled, confirm: $("confirm").disabled, ppiHidden: $("ppirow").hidden};
-      $("save").click(); await new Promise(r => setTimeout(r, 30)); return r;"""]
+      $("save").click(); await idle(); return r;"""]
     out = run({"routes": routes(detected(), extra=ok), "hash": "p0.tif", "embed": True, "steps": steps})
     assert out["results"][0] == {"dirty": True, "save": False, "confirm": True, "ppiHidden": True}
     (post,) = posts(out)
@@ -176,7 +184,7 @@ def test_an_item_other_sends_no_window_and_takes_the_photo_window_box_away():
     steps = ["""const was = {box: $("winbox").hidden, has: hasWin()};
       S.cur.win.quad[0] = [130, 130];                          // an edit of the window
       const dirtyWin = winDirty();
-      $("item").value = "other"; $("item").fire("change"); await new Promise(r => setTimeout(r, 30));
+      $("item").value = "other"; $("item").fire("change"); await idle();
       return {was, dirtyWin, hasWin: hasWin(), winDirty: winDirty(), box: $("winbox").hidden};"""]
     out = run({"routes": routes(r), "hash": "p0.tif", "steps": steps})
     res = out["results"][0]
@@ -186,10 +194,10 @@ def test_an_item_other_sends_no_window_and_takes_the_photo_window_box_away():
 
 # --------------------------------------------------------------------------- the item choice on a scan nothing was found on
 def test_the_item_choice_restarts_an_untouched_rectangle_but_never_a_touched_one():
-    steps = ["""$("item").value = "600"; $("item").fire("change"); await new Promise(r => setTimeout(r, 30));
+    steps = ["""$("item").value = "600"; $("item").fire("change"); await idle();
       const a = {quad: S.cur.quad, item: S.cur.item.kind, dirty: isDirty(), aspect: aspectOf(S.cur.item.kind)};
       const g = geom(); setRect(moveRect(currentRect(), 20, 10, g.W, g.H));
-      $("item").value = "go"; $("item").fire("change"); await new Promise(r => setTimeout(r, 30));
+      $("item").value = "go"; $("item").fire("change"); await idle();
       return {a, b: {quad: S.cur.quad, item: S.cur.item.kind, touched: S.cur.touched}};"""]
     out = run({"routes": routes(failed()), "hash": "ticket.tif", "steps": steps})
     a, b = out["results"][0]["a"], out["results"][0]["b"]
@@ -209,7 +217,7 @@ def test_the_proportions_hint_shows_for_a_placed_other_crop_and_changes_nothing(
       const hint = {text: $("hint").hidden ? "" : $("hint").textContent, kind: S.cur.item.kind, quad: S.cur.quad};
       setRect({cx: 800, cy: 1000, w: 900, h: 1500, angle: 0});
       const none = $("hint").hidden;
-      $("item").value = "600"; $("item").fire("change"); await new Promise(r => setTimeout(r, 30));
+      $("item").value = "600"; $("item").fire("change"); await idle();
       return {hint, none, hiddenWith600: $("hint").hidden};"""]
     out = run({"routes": routes(failed()), "hash": "ticket.tif", "steps": steps})
     res = out["results"][0]
@@ -220,9 +228,9 @@ def test_the_proportions_hint_shows_for_a_placed_other_crop_and_changes_nothing(
 
 def test_reset_throws_away_the_rectangle_the_item_and_the_ppi():
     steps = ["""const g = geom(); setRect(moveRect(currentRect(), 100, 100, g.W, g.H));
-      $("item").value = "600"; $("item").fire("change"); await new Promise(r => setTimeout(r, 30));
+      $("item").value = "600"; $("item").fire("change"); await idle();
       $("ppi").value = "500"; $("ppi").fire("input");
-      const dirty = isDirty(); $("reset").click(); await new Promise(r => setTimeout(r, 30));
+      const dirty = isDirty(); $("reset").click(); await idle();
       return {dirty, after: {dirty: isDirty(), item: S.cur.item, quad: S.cur.quad, touched: S.cur.touched, value: $("item").value}};"""]
     out = run({"routes": routes(failed()), "hash": "ticket.tif", "steps": steps})
     res = out["results"][0]
@@ -255,10 +263,10 @@ def test_a_saved_scan_goes_to_the_fine_step_and_the_place_step_is_offered_on_a_d
 
 # --------------------------------------------------------------------------- unsaved changes, next/previous, live updates
 def test_leaving_a_touched_scan_asks_and_an_untouched_one_does_not():
-    steps = ["""$("next").click(); await new Promise(r => setTimeout(r, 30)); const untouched = {dlg: $("discard").style.display || "", idx: S.idx};
+    steps = ["""$("next").click(); await idle(); const untouched = {dlg: $("discard").style.display || "", idx: S.idx};
       return untouched;""",
              """const g = geom(); setRect(moveRect(currentRect(), 40, 40, g.W, g.H)); const p = go(0);
-      await new Promise(r => setTimeout(r, 30)); const asked = $("discard").style.display; $("d-stay").click(); await p;
+      await idle(); const asked = $("discard").style.display; $("d-stay").click(); await p;
       return {asked, idx: S.idx, dirty: isDirty()};"""]
     out = run({"routes": routes(failed(), failed("sheet.tif")), "hash": "ticket.tif", "steps": steps})
     assert out["results"][0] == {"dlg": "", "idx": 1}                              # no question: nothing was touched
@@ -268,7 +276,7 @@ def test_leaving_a_touched_scan_asks_and_an_untouched_one_does_not():
 def test_a_scan_cropped_elsewhere_is_taken_over_unless_it_has_unsaved_edits():
     after = failed(status="needs_review", quad=QUAD, quad_source="override", detected=False, error=None, rev=1, agent_crop=True,
                    item={"kind": "other", "agent_crop": True}, warnings=["cropped by agent"])
-    steps = ["""await refreshScans(); await new Promise(r => setTimeout(r, 30));
+    steps = ["""await refreshScans(); await idle();
       return {step: S.cur.step, status: $("status").textContent, note: $("msg").textContent, quad: S.cur.quad, state: $("cropstate").textContent};"""]
     r = routes(failed())
     r["GET /api/scans"] = [{"body": listing(failed())}, {"body": listing(after)}]
@@ -280,7 +288,7 @@ def test_a_scan_cropped_elsewhere_is_taken_over_unless_it_has_unsaved_edits():
     # with edits in the page: kept, Reset takes the new one
     steps = ["""const g = geom(); setRect(moveRect(currentRect(), 40, 40, g.W, g.H)); const q = S.cur.quad;
       await refreshScans(); const kept = {quad: S.cur.quad, msg: $("msg").textContent, same: JSON.stringify(q) === JSON.stringify(S.cur.quad)};
-      $("reset").click(); await new Promise(r => setTimeout(r, 40)); return {kept, step: S.cur.step, quad: S.cur.quad};"""]
+      $("reset").click(); await idle(); return {kept, step: S.cur.step, quad: S.cur.quad};"""]
     out = run({"routes": r, "hash": "ticket.tif", "steps": steps})
     res = out["results"][0]
     assert res["kept"]["same"] is True and res["kept"]["msg"].startswith("This scan was changed elsewhere. Reset takes over")
@@ -314,12 +322,12 @@ def hand_crop(key="t.tif", item=None, **kw):
 # R29: the own ppi lives in the editor, not in the kind
 def test_the_own_ppi_survives_a_trip_through_600_and_back_and_a_save_with_600_sends_none():
     r = detected("p0.tif", item={"kind": "other", "scan_ppi": 800.0, "agent_crop": False})
-    steps = ["""$("item").value = "600"; $("item").fire("change"); await new Promise(r => setTimeout(r, 20));
+    steps = ["""$("item").value = "600"; $("item").fire("change"); await idle();
       const as600 = {ppi: S.cur.item.ppi, dirty: isDirty(), hidden: $("ppirow").hidden};
-      $("item").value = "other"; $("item").fire("change"); await new Promise(r => setTimeout(r, 20));
+      $("item").value = "other"; $("item").fire("change"); await idle();
       return {as600, back: {ppi: S.cur.item.ppi, dirty: isDirty(), field: $("ppi").value, hidden: $("ppirow").hidden}};""",
-             """$("ppi").value = "950"; $("ppi").fire("input"); $("item").value = "go"; $("item").fire("change"); await new Promise(r => setTimeout(r, 20));
-      const typed = S.cur.item.ppi; $("item").value = "other"; $("item").fire("change"); await new Promise(r => setTimeout(r, 20));
+             """$("ppi").value = "950"; $("ppi").fire("input"); $("item").value = "go"; $("item").fire("change"); await idle();
+      const typed = S.cur.item.ppi; $("item").value = "other"; $("item").fire("change"); await idle();
       return {typed, kept: S.cur.item.ppi, field: $("ppi").value};"""]
     out = run({"routes": routes(r), "hash": "p0.tif", "steps": steps})
     a, b = out["results"]
@@ -328,8 +336,8 @@ def test_the_own_ppi_survives_a_trip_through_600_and_back_and_a_save_with_600_se
     assert b == {"typed": 950, "kept": 950, "field": 950}                                  # a typed ppi is not lost either
     ok = {"POST /api/scans/p0.tif/save": {"body": detected("p0.tif", item={"kind": "go", "agent_crop": False})}}
     out = run({"routes": routes(r, extra=ok), "hash": "p0.tif", "embed": True, "steps": [
-        """$("ppi").value = "950"; $("ppi").fire("input"); $("item").value = "go"; $("item").fire("change"); await new Promise(r => setTimeout(r, 20));
-      $("save").click(); await new Promise(r => setTimeout(r, 30));"""]})
+        """$("ppi").value = "950"; $("ppi").fire("input"); $("item").value = "go"; $("item").fire("change"); await idle();
+      $("save").click(); await idle();"""]})
     (post,) = posts(out)
     assert post["body"] == {"item": "go"}                                                      # 600 / Go: no ppi (the core drops a stored one)
 
@@ -347,7 +355,7 @@ def test_a_ppi_that_is_no_positive_number_blocks_save_and_only_an_empty_field_re
       res.good = {save: $("save").disabled, err: $("ppierr").textContent, bad: $("ppi").classList.contains("bad")};
       $("ppi").value = ""; $("ppi").fire("input");
       res.empty = {save: $("save").disabled, err: $("ppierr").textContent, ppi: S.cur.item.ppi, dirty: isDirty()};
-      $("save").click(); await new Promise(r => setTimeout(r, 30));
+      $("save").click(); await idle();
       return res;"""]
     out = run({"routes": routes(r, extra=ok), "hash": "p0.tif", "embed": True, "steps": steps})
     res = out["results"][0]
@@ -363,17 +371,17 @@ def test_a_ppi_that_is_no_positive_number_blocks_save_and_only_an_empty_field_re
 def test_a_ppi_error_does_not_hold_up_an_item_that_is_not_other():
     r = detected("p0.tif", item={"kind": "other", "agent_crop": False})
     out = run({"routes": routes(r), "hash": "p0.tif", "steps": [
-        """$("ppi").value = "-5"; $("ppi").fire("input"); $("item").value = "go"; $("item").fire("change"); await new Promise(r => setTimeout(r, 20));
+        """$("ppi").value = "-5"; $("ppi").fire("input"); $("item").value = "go"; $("item").fire("change"); await idle();
       return {save: $("save").disabled, err: $("ppierr").textContent};"""]})
     assert out["results"][0] == {"save": False, "err": ""}
 
 
 # R31: after a first crop the editor holds the stored record
 def test_after_the_first_crop_is_saved_the_page_shows_a_stored_crop_and_a_second_save_stores_nothing():
-    steps = ["""$("save").click(); await new Promise(r => setTimeout(r, 40));
+    steps = ["""$("save").click(); await idle();
       const a = {rec: S.cur.rec.quad !== null, confirm: $("confirm").disabled, save: $("save").disabled, state: $("cropstate").textContent,
                  dirty: isDirty(), item0: S.cur.item0, source: $("source").textContent};
-      $("save").click(); await new Promise(r => setTimeout(r, 40));
+      $("save").click(); await idle();
       return a;"""]
     noppi = {"POST /api/scans/ticket.tif/save": {"body": failed(status="ok", quad=QUAD, quad_source="override", detected=False, error=None,
                                                              item={"kind": "other", "agent_crop": False})}}
@@ -403,8 +411,8 @@ def test_a_drag_while_the_start_rectangle_loads_is_not_overwritten_and_gets_the_
 # R33: no row click during a save, and the answer goes to its own scan
 def test_a_save_in_flight_blocks_a_move_to_another_scan_and_its_answer_lands_on_its_own_scan():
     ok = {"POST /api/scans/p0.tif/save": {"body": detected("p0.tif", item={"kind": "go", "agent_crop": False}, rev=1)}}
-    steps = ["""$("item").value = "go"; $("item").fire("change"); await new Promise(r => setTimeout(r, 20));
-      const p = commit("save"); await go(1); const during = {idx: S.idx, key: S.cur.rec.key}; await p; await new Promise(r => setTimeout(r, 40));
+    steps = ["""$("item").value = "go"; $("item").fire("change"); await idle();
+      const p = commit("save"); await go(1); const during = {idx: S.idx, key: S.cur.rec.key}; await p; await idle();
       return {during, idx: S.idx, marks: S.marks, rows: S.scans.map(s => [s.key, s.item ? s.item.kind : null]), cur: S.cur.rec.key, busy: S.busy};"""]
     out = run({"routes": routes(detected("p0.tif"), detected("p1.tif"), extra=ok), "hash": "p0.tif", "steps": steps})
     r = out["results"][0]
@@ -414,7 +422,7 @@ def test_a_save_in_flight_blocks_a_move_to_another_scan_and_its_answer_lands_on_
 
 def test_a_save_that_comes_back_after_the_page_moved_on_marks_only_its_own_scan():
     ok = {"POST /api/scans/p0.tif/save": {"body": detected("p0.tif", item={"kind": "go", "agent_crop": False}, rev=1)}}
-    steps = ["""$("item").value = "go"; $("item").fire("change"); await new Promise(r => setTimeout(r, 20));
+    steps = ["""$("item").value = "go"; $("item").fire("change"); await idle();
       const cur = S.cur, rec = JSON.parse(JSON.stringify(cur.rec)); rec.item = {kind: "go", agent_crop: false}; rec.rev = 1;
       S.busy = true; S.idx = 1; S.cur = null;                               // as if another scan had been opened meanwhile
       saved(cur, rec, "fixed");
@@ -426,14 +434,14 @@ def test_a_save_that_comes_back_after_the_page_moved_on_marks_only_its_own_scan(
 # decision 5: a touched rectangle takes the format's proportions at once
 SHAPE = """const shapeOf = () => { const r = rectFromQuad(S.cur.quad); return {ratio: r.w / r.h, area: r.w * r.h, cx: r.cx, cy: r.cy, angle: r.angle,
   touched: S.cur.touched, dirty: isDirty()}; };"""
-CHOOSE = """const choose = async (k) => { $("item").value = k; $("item").fire("change"); await new Promise(r => setTimeout(r, 20)); };"""
+CHOOSE = """const choose = async (k) => { $("item").value = k; $("item").fire("change"); await idle(); };"""
 
 
 def test_choosing_600_or_go_reshapes_a_touched_rectangle_a_stored_hand_crop_but_not_a_detected_outline_or_a_non_rectangle():
     # a failed scan, touched, turned: same centre and angle, the format's proportions, about the same area
     steps = [SHAPE + CHOOSE + """setRect({cx: 700, cy: 900, w: 900, h: 700, angle: 12}); await choose("go"); const a = shapeOf();
       await choose("other"); const back = shapeOf(); return {a, backRatio: back.ratio};""",
-             """$("reset").click(); await new Promise(r => setTimeout(r, 40)); return {quad: S.cur.quad, dirty: isDirty(), kind: S.cur.item.kind};"""]
+             """$("reset").click(); await idle(); return {quad: S.cur.quad, dirty: isDirty(), kind: S.cur.item.kind};"""]
     out = run({"routes": routes(failed()), "hash": "ticket.tif", "steps": steps})
     a = out["results"][0]["a"]
     assert a["ratio"] == pytest.approx(1 / AGO, rel=1e-4) and a["area"] == pytest.approx(900 * 700, rel=1e-3)
@@ -459,7 +467,7 @@ def test_choosing_600_or_go_reshapes_a_touched_rectangle_a_stored_hand_crop_but_
 def test_a_reshaped_rectangle_is_sent_with_the_item_in_one_save():
     ok = {"POST /api/scans/t.tif/save": {"body": hand_crop(item={"kind": "600", "agent_crop": False})}}
     out = run({"routes": routes(hand_crop(), extra=ok), "hash": "t.tif", "embed": True, "steps": [
-        """$("item").value = "600"; $("item").fire("change"); await new Promise(r => setTimeout(r, 20)); $("save").click(); await new Promise(r => setTimeout(r, 40));"""]})
+        """$("item").value = "600"; $("item").fire("change"); await idle(); $("save").click(); await idle();"""]})
     (post,) = posts(out)
     c = post["body"]["corners"]
     assert post["body"]["item"] == "600" and (c["tr"][0] - c["tl"][0]) / (c["bl"][1] - c["tl"][1]) == pytest.approx(A600, rel=1e-3)
@@ -488,10 +496,10 @@ def test_the_take_away_dialog_says_what_goes_asks_first_and_covers_unsaved_edits
     after = detected("p0.tif", rev=2)
     ok = {"POST /api/scans/p0.tif/reset": {"body": after}}
     steps = ["""const dlg = () => ({shown: $("takedlg").style.display || "", text: $("take-text").textContent});
-      const p = $("takeaway").click(); await new Promise(r => setTimeout(r, 10)); const first = dlg(); $("t-stay").click(); await p;
+      const p = $("takeaway").click(); await idle(); const first = dlg(); $("t-stay").click(); await p;
       const kept = {item: S.cur.item.kind, dlg: dlg().shown};
       $("ppi").value = "900"; $("ppi").fire("input");
-      const q = $("takeaway").click(); await new Promise(r => setTimeout(r, 10)); const second = dlg(); $("t-go").click(); await q; await new Promise(r => setTimeout(r, 50));
+      const q = $("takeaway").click(); await idle(); const second = dlg(); $("t-go").click(); await q; await idle();
       return {first, kept, second, after: {item: S.cur.item, rec: S.cur.rec.item || null, step: S.cur.step, hidden: $("takeaway").hidden, dirty: isDirty(), msg: $("msg").textContent}};"""]
     out = run({"routes": routes(r, extra=ok), "hash": "p0.tif", "steps": steps})
     res = out["results"][0]
@@ -515,8 +523,8 @@ def test_taking_a_hand_crop_away_brings_a_failed_scan_back_to_the_place_step_wit
     ok = {"POST /api/scans/ticket.tif/reset": {"body": after},
           "GET /api/scans/ticket.tif/tiles": [{"body": specs("ticket.tif")}, {"body": specs("ticket.tif", full=False)}],
           "GET /api/scans/ticket.tif/start?item=other": {"body": start()}}
-    steps = ["""const p = $("takeaway").click(); await new Promise(r => setTimeout(r, 10)); const text = $("take-text").textContent; $("t-go").click(); await p;
-      await new Promise(r => setTimeout(r, 60));
+    steps = ["""const p = $("takeaway").click(); await idle(); const text = $("take-text").textContent; $("t-go").click(); await p;
+      await idle();
       return {text, step: S.cur.step, quad: S.cur.quad, state: $("cropstate").textContent, hidden: $("takeaway").hidden, status: $("status").textContent,
               row: S.scans[0].quad, options: [...$("item").children].map(o => o.value), item: S.cur.item};"""]
     out = run({"routes": routes(r, extra=ok), "hash": "ticket.tif", "steps": steps})
@@ -532,8 +540,8 @@ def test_a_refused_take_away_shows_the_message_and_keeps_the_page():
     r = detected("p0.tif", item={"kind": "go", "agent_crop": False})
     refused = {"POST /api/scans/p0.tif/reset": {"status": 400, "body": {"error": "this scan has not been detected yet; run detect first"}}}
     out = run({"routes": routes(r, extra=refused), "hash": "p0.tif", "steps": [
-        """$("item").value = "600"; $("item").fire("change"); await new Promise(r => setTimeout(r, 20));
-      const p = $("takeaway").click(); await new Promise(r => setTimeout(r, 10)); $("t-go").click(); await p; await new Promise(r => setTimeout(r, 40));
+        """$("item").value = "600"; $("item").fire("change"); await idle();
+      const p = $("takeaway").click(); await idle(); $("t-go").click(); await p; await idle();
       return {msg: $("msg").textContent, busy: S.busy, item: S.cur.item.kind, dirty: isDirty(), step: S.cur.step};"""]})
     assert out["results"][0] == {"msg": "Not taken away: this scan has not been detected yet; run detect first", "busy": False, "item": "600",
                                  "dirty": True, "step": "fine"}
@@ -547,10 +555,10 @@ def test_the_take_away_button_is_not_called_reset_and_reset_stays_the_unsaved_ed
 # R37: the question is modal
 def test_the_take_away_question_cannot_be_opened_twice_and_keeps_every_other_action_out_while_open():
     r = detected("p0.tif", item={"kind": "go", "agent_crop": False})
-    steps = ["""$("item").value = "600"; $("item").fire("change"); await new Promise(r => setTimeout(r, 20));
-      const first = $("takeaway").click(); await new Promise(r => setTimeout(r, 10));
+    steps = ["""$("item").value = "600"; $("item").fire("change"); await idle();
+      const first = $("takeaway").click(); await idle();
       const handler = $("t-go").onclick;
-      const second = $("takeaway").click(); await new Promise(r => setTimeout(r, 10));                    // a second click: nothing new
+      const second = $("takeaway").click(); await idle();                    // a second click: nothing new
       const same = $("t-go").onclick === handler;
       await commit("save"); await go(1); await setItem("go"); await setStep("place"); const back = await closeToApp();
       const during = {modal: S.modal, busy: S.busy, idx: S.idx, step: S.cur.step, item: S.cur.item.kind, save: $("save").disabled,
@@ -570,9 +578,9 @@ def test_the_take_away_question_cannot_be_opened_twice_and_keeps_every_other_act
 def test_the_take_away_question_goes_on_after_it_was_answered_once():
     r = detected("p0.tif", item={"kind": "go", "agent_crop": False})
     ok = {"POST /api/scans/p0.tif/reset": {"body": detected("p0.tif", rev=2)}}
-    steps = ["""const p = $("takeaway").click(); await new Promise(r => setTimeout(r, 10)); $("t-stay").click(); await p;
-      const again = $("takeaway").click(); await new Promise(r => setTimeout(r, 10)); const open = S.modal; $("t-go").click(); await again;
-      await new Promise(r => setTimeout(r, 60)); return {open, modal: S.modal, busy: S.busy};"""]
+    steps = ["""const p = $("takeaway").click(); await idle(); $("t-stay").click(); await p;
+      const again = $("takeaway").click(); await idle(); const open = S.modal; $("t-go").click(); await again;
+      await idle(); return {open, modal: S.modal, busy: S.busy};"""]
     out = run({"routes": routes(r, extra=ok), "hash": "p0.tif", "steps": steps})
     assert out["results"][0] == {"open": True, "modal": False, "busy": False} and len(posts(out)) == 1
 
@@ -605,7 +613,7 @@ def test_an_arrow_key_at_fine_tune_and_a_drag_count_as_a_fine_tuned_corner():
 
 # --------------------------------------------------------------------------- the address names another scan
 def test_a_hash_change_opens_the_named_scan_and_asks_first_with_unsaved_edits():
-    wait = "await new Promise((r) => setTimeout(r, 30));"
+    wait = "await idle();"
     go = lambda key: f'location.hash = "#{key}"; window.fire("hashchange"); {wait}'
     at = 'return {name: S.cur.rec.key, asking: $("discard").style.display === "flex", dirty: isDirty()};'
     tiles = {"GET /api/scans/b%20c.tif/tiles": {"body": specs("b c.tif")}}      # asked for by its encoded name
@@ -626,7 +634,7 @@ def test_a_hash_change_opens_the_named_scan_and_asks_first_with_unsaved_edits():
 
 
 def test_the_address_names_the_shown_scan_again_when_a_hash_change_loads_nothing():
-    wait = "await new Promise((r) => setTimeout(r, 30));"
+    wait = "await idle();"
     go = lambda key: f'location.hash = "#{key}"; window.fire("hashchange"); {wait}'
     at = "return [S.cur.rec.key, location.hash];"
     tiles = {"GET /api/scans/b%20c.tif/tiles": {"body": specs("b c.tif")}}
@@ -634,9 +642,9 @@ def test_the_address_names_the_shown_scan_again_when_a_hash_change_loads_nothing
         "S.busy = true; " + go("d.tif") + "S.busy = false; " + at,                          # a save runs
         "S.cur.quad[0] = [150, 100]; " + go("d.tif") + f'$("d-stay").click(); {wait} ' + at,    # "Stay"
         go("%") + at,                                                                       # cannot be decoded
+        go("nothing.tif") + at,                                                             # no such scan
     ]})
-    assert out["results"][:2] == [["b c.tif", "#b%20c.tif"]] * 2
-    assert out["results"][2][0] == "b c.tif"
+    assert out["results"] == [["b c.tif", "#b%20c.tif"]] * 4
 
 
 def test_an_address_that_cannot_be_decoded_opens_the_first_scan():
@@ -648,7 +656,7 @@ def test_an_address_that_cannot_be_decoded_opens_the_first_scan():
 def test_back_in_the_app_is_answered_at_once_when_the_page_has_to_ask():
     """The app closes a page that does not answer within 1.5 s, so the page says "asking" before the question about
     unsaved edits; "Stay" keeps the edits, "Leave" closes. A clean page just closes."""
-    wait = "await new Promise((r) => setTimeout(r, 30));"
+    wait = "await idle();"
     back = f'window.fire("message", {{origin: location.origin, data: {{type: "request-close"}}}}); {wait}'
     at = 'return {asking: $("discard").style.display === "flex", dirty: isDirty()};'
     drag = "S.cur.quad[0] = [150, 100]; "
