@@ -195,6 +195,23 @@ def edge_points(lum: np.ndarray, window: np.ndarray, px_mm: float, p: LightParam
     return out
 
 
+def side_stats(sp: np.ndarray, fit: tuple, centre: np.ndarray) -> dict:
+    """Edge statistics of a side from its points and their :func:`_fit_line` result: outward positive
+    residuals, bow = middle minus ends, like the holder detector. ``centre`` is a point inside the print."""
+    c, dvec, keep, res = fit
+    nrm = np.array([-dvec[1], dvec[0]])
+    if np.dot(c - centre, nrm) < 0:
+        res = -res
+    along = (sp - c) @ dvec
+    r_in, a_in = res[keep], along[keep]
+    third = (a_in.max() - a_in.min()) / 3 if keep.sum() > 2 else 0
+    mid = np.abs(a_in - (a_in.max() + a_in.min()) / 2) < third / 2
+    ends = ~mid
+    bow = float(np.median(r_in[mid]) - np.median(r_in[ends])) if mid.any() and ends.any() else 0.0
+    return {"n_points": int(len(sp)), "n_inliers": int(keep.sum()),
+            "mad_px": float(np.median(np.abs(r_in))), "bow_px": bow, "max_px": float(np.abs(r_in).max())}
+
+
 def detect_light(rgb: np.ndarray, p: LightParams = LightParams()):
     """Returns (quad tl/tr/br/bl in continuous coordinates, per-side stats)."""
     lum = cv2.GaussianBlur(_luminance(rgb), (0, 0), 1.0)
@@ -208,19 +225,6 @@ def detect_light(rgb: np.ndarray, p: LightParams = LightParams()):
         fit = _fit_line(sp) if len(sp) >= p.min_points else None
         if fit is None:
             raise LightDetectionError(f"too few edge points ({side}: {len(sp)})")
-        c, dvec, keep, res = fit
-        lines[side] = (c, dvec)
-        # outward positive residuals; bow = middle minus ends, like the holder detector
-        centre = window.mean(0)
-        nrm = np.array([-dvec[1], dvec[0]])
-        if np.dot(c - centre, nrm) < 0:
-            res = -res
-        along = (sp - c) @ dvec
-        r_in, a_in = res[keep], along[keep]
-        third = (a_in.max() - a_in.min()) / 3 if keep.sum() > 2 else 0
-        mid = np.abs(a_in - (a_in.max() + a_in.min()) / 2) < third / 2
-        ends = ~mid
-        bow = float(np.median(r_in[mid]) - np.median(r_in[ends])) if mid.any() and ends.any() else 0.0
-        stats[side] = {"n_points": int(len(sp)), "n_inliers": int(keep.sum()),
-                       "mad_px": float(np.median(np.abs(r_in))), "bow_px": bow, "max_px": float(np.abs(r_in).max())}
+        lines[side] = fit[:2]
+        stats[side] = side_stats(sp, fit, window.mean(0))
     return _quad(lines), stats, pts
