@@ -5,6 +5,7 @@ import shutil
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import numpy as np
@@ -340,6 +341,172 @@ def test_project_summary_of_a_missing_project(tmp_path):
     info = project_summary(str(tmp_path / "gone_in"), str(tmp_path / "gone_out"))
     assert not info["has_manifest"] and not info["input_exists"] and not info["output_exists"]
     assert info["counts"]["total"] == 0
+
+
+# --------------------------------------------------------------------------- the home page: picture and state
+def home_project(app):
+    (p,) = app.json("/api/home")[1]["projects"]
+    return p
+
+
+def test_home_gives_the_first_preview_in_grid_order_as_the_projects_picture(app, src, tmp_path):
+    app.json("/api/project/open", {"input": str(src)})
+    p = home_project(app)
+    assert "cover" not in p and p["exported_scans"] == 0 and not p["several_inputs"]      # not detected yet: no picture
+    app.json("/api/project/detect", {})
+    app.wait(finished)
+    p = home_project(app)
+    assert p["cover"].startswith("/api/home/cover?output=")
+    # a_blank sorts first and has no preview: the picture is a_gold's
+    cards = {s["key"]: s for s in app.json("/api/project/scans")[1]["scans"]}
+    status, headers, raw = app.request(p["cover"])
+    assert status == 200 and headers["Content-Type"] == "image/jpeg"
+    assert raw == app.request(cards["a_gold.tif"]["preview"]["url"])[2] != app.request(cards["a_white.tif"]["preview"]["url"])[2]
+    # also when the project is closed and its input folder is gone
+    app.json("/api/project/close", {})
+    away = tmp_path / "away"
+    src.rename(away)
+    p = home_project(app)
+    assert not p["input_exists"] and app.request(p["cover"])[2] == raw
+
+
+def test_the_picture_is_served_only_for_projects_on_the_list(app, src, tmp_path):
+    app.json("/api/project/open", {"input": str(src)})
+    app.json("/api/project/detect", {})
+    app.wait(finished)
+    url = home_project(app)["cover"]
+    assert app.request(url)[0] == 200
+    assert app.request("/api/home/cover")[0] == 404
+    assert app.request("/api/home/cover?output=" + str(tmp_path / "elsewhere").replace("\\", "/"))[0] == 404
+    assert app.request(url, headers={"Host": "evil.example"})[0] == 403
+    app.json("/api/project/close", {})
+    app.json("/api/project/forget", {"output": str(tmp_path / "scans_processed")})
+    assert app.request(url)[0] == 404
+
+
+def test_a_preview_outside_the_preview_folder_is_never_the_picture(app, src, tmp_path):
+    out = tmp_path / "scans_processed"
+    app.json("/api/project/open", {"input": str(src)})
+    app.json("/api/project/close", {})
+    secret = tmp_path / "secret.jpg"
+    secret.write_bytes(b"not for the page")
+    m = Manifest(str(out))
+    m.data["settings"] = {}
+    m.entry("a_white.tif")["preview"] = {"file": str(secret), "key": "1"}
+    m.save()
+    assert "cover" not in home_project(app)
+
+
+def test_home_counts_exports_of_scans_that_did_not_fail_and_sees_several_input_folders(src, tmp_path):
+    out = tmp_path / "out"
+    m = Manifest(str(out))
+    for key, status, outputs, folder in (("a.tif", "ok", True, src), ("b.tif", "needs_review", False, src),
+                                         ("c.tif", "failed", True, tmp_path / "other")):
+        e = m.entry(key)
+        e.update(status=status, input=str(folder / key), outputs={"tiff": key} if outputs else {})
+    m.save()
+    info = project_summary(None, str(out))
+    assert info["exported_scans"] == 1 and info["counts"]["exported"] == 2 and info["several_inputs"] and info["cover"] is None
+
+
+# --------------------------------------------------------------------------- the home page: the export state
+def export_of(app, p):
+    return app.json("/api/home/export?output=" + urllib.parse.quote(p["output"], safe=""))
+
+
+def exported_project(app, src, tmp_path):
+    """The two detectable scans exported, the project closed."""
+    app.json("/api/project/open", {"input": str(src)})
+    app.json("/api/project/detect", {})
+    app.wait(finished)
+    p = home_project(app)
+    assert p["export_stamp"] is None and p["exported_scans"] == 0 and p["busy"] is False      # nothing to ask for
+    app.json("/api/project/export", {})
+    app.wait(lambda g: g["run"]["mode"] == "export" and finished(g))
+    grid = app.json("/api/project/scans")[1]["counts"]
+    app.json("/api/project/close", {})
+    return home_project(app), grid
+
+
+def test_the_export_state_is_a_request_of_its_own_and_agrees_with_the_grid(app, src, tmp_path, monkeypatch):
+    p, grid = exported_project(app, src, tmp_path)
+    assert p["export_stamp"] and p["exported_scans"] == 2 and "export_sources" not in p
+    status, a = export_of(app, p)
+    assert status == 200 and a == {"stamp": p["export_stamp"], "exported": 2, "stale": 0, "missing": 0, "scale_error": None}
+    assert grid["to_export"] == grid["to_retag"] == grid["to_headers"] == 0
+    # asked again: answered from the cache; /api/home never works the state out
+    from polaroid_processor.app import project as module
+
+    def never(*a):
+        raise AssertionError("the export plan was worked out")
+
+    monkeypatch.setattr(module, "export_plan", never)
+    assert export_of(app, p)[1] == a
+    module._SUMMARY.clear()      # /api/home builds its summary again, without the export plan
+    assert home_project(app)["export_stamp"] == p["export_stamp"]
+
+
+def test_a_changed_outline_metadata_or_a_removed_file_change_the_stamp_and_the_answer(app, src, tmp_path):
+    p, _ = exported_project(app, src, tmp_path)
+    out = tmp_path / "scans_processed"
+    export_of(app, p)
+    seen = {p["export_stamp"]}
+
+    def look():
+        time.sleep(0.05)                                      # file times differ
+        p = home_project(app)
+        assert p["export_stamp"] not in seen
+        seen.add(p["export_stamp"])
+        status, a = export_of(app, p)
+        assert status == 200 and a["stamp"] == p["export_stamp"]
+        return a
+
+    api.fix_scan(str(out), "a_white.tif", shifts={"left": [8.0]}, export=False)
+    a = look()
+    assert (a["exported"], a["stale"], a["missing"]) == (2, 1, 0)
+
+    m = Manifest(str(out))
+    m.data["settings"]["metadata"] = {"title": "T {stem}"}
+    m.save()
+    assert look()["stale"] == 2                               # the other one needs new text headers
+
+    exports = Manifest(str(out)).get("a_gold.tif")["outputs"]
+    deep = next(v for v in exports.values() if "/" in v.replace("\\", "/"))      # a derivative, in a folder of its own
+    (out / deep).unlink()
+    a = look()
+    assert (a["exported"], a["missing"]) == (1, 1)
+
+
+def test_the_export_route_serves_listed_projects_and_waits_for_a_run(app, src, tmp_path):
+    p, _ = exported_project(app, src, tmp_path)
+    assert app.request("/api/home/export")[0] == 404
+    assert app.request("/api/home/export?output=" + str(tmp_path / "elsewhere").replace("\\", "/"))[0] == 404
+    app.json("/api/project/open", {"output": p["output"]})
+    run = fake_running(app.state.project)
+    assert home_project(app)["busy"] is True and export_of(app, p)[1] == {"busy": True}
+    app.json("/api/project/close", {})                        # left, still stopping
+    assert home_project(app)["busy"] is True
+    run.state = "cancelled"
+    assert home_project(app)["busy"] is False
+    from polaroid_processor.lock import RunLock
+    with RunLock(p["output"], who="cli"):                     # a run of another process
+        assert home_project(app)["busy"] is True and export_of(app, p)[1] == {"busy": True}
+    assert export_of(app, p)[1]["exported"] == 2
+
+
+def test_a_scale_that_cannot_be_worked_out_gives_no_export_state(app, src, tmp_path):
+    p, _ = exported_project(app, src, tmp_path)
+    m = Manifest(p["output"])
+    m.data["settings"].update(ppi=None, profile="nobody", profiles_file=str(tmp_path / "profiles.yaml"))
+    m.save()
+    time.sleep(0.05)
+    p = home_project(app)
+    a = export_of(app, p)[1]
+    assert "nobody" in a["scale_error"] and a["exported"] == a["stale"] == 0
+    # the profile arrives in its file: the stamp changes with it
+    (tmp_path / "profiles.yaml").write_text(f"profiles:\n  nobody: {PPI}\n", encoding="utf-8")
+    q = home_project(app)
+    assert q["export_stamp"] != p["export_stamp"] and export_of(app, q)[1]["scale_error"] is None
 
 
 # --------------------------------------------------------------------------- review follow-ups

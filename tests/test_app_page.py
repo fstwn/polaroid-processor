@@ -1,6 +1,6 @@
 """The app's page code (``app/static/app.js``) run for real in Node, against a small DOM stub (``tests/js/page_harness.js``):
 what the settings panel sends on a save and what a save does to the panel, the scanner profile dropdown, the grid cards
-the fix page's frame and the Light / Dark / System theme; and that both pages keep their colours in variables. The tests
+the fix page's frame, the home page (cards or list, each project's picture and state) and the Light / Dark / System theme; and that both pages keep their colours in variables. The tests
 that run page code are skipped without ``node`` on the PATH."""
 import json
 import re
@@ -263,6 +263,177 @@ def test_both_pages_set_the_theme_before_the_first_paint_with_the_same_script():
         assert m and m.end() < html.index("<body") and m.start() < html.index("<style" if page == FIX_PAGE else "<link")
         blocks.append(m.group(0))
     assert blocks[0] == blocks[1]
+
+
+# --------------------------------------------------------------------------- the home page: cards or list, and the states
+def project(name, ok=0, needs_review=0, failed=0, detected=0, pending=0, exported_scans=0, **kw):
+    counts = {"ok": ok, "needs_review": needs_review, "failed": failed, "detected": detected, "pending": pending,
+              "exported": exported_scans, "total": ok + needs_review + failed + detected + pending}
+    return {"name": name, "input": f"D:/in/{name}", "output": f"D:/out/{name}", "counts": counts, "has_manifest": True,
+            "output_exists": True, "input_exists": True, "several_inputs": False, "exported_scans": exported_scans, **kw}
+
+
+PICTURE = "/api/home/cover?output=x&rev=1"
+
+
+def states():
+    return [
+        project("fresh", pending=4, has_manifest=False, output_exists=False),
+        project("open", ok=3, needs_review=2, failed=1, pending=4, cover=PICTURE),
+        project("unexported", ok=5, cover=PICTURE),
+        project("partly", ok=3, needs_review=2, exported_scans=3, cover=PICTURE),
+        project("flagged", ok=3, needs_review=1, exported_scans=4, cover=PICTURE),
+        project("rest-exported", ok=4, failed=2, exported_scans=4, cover=PICTURE),
+        project("done", ok=5, exported_scans=5, cover=PICTURE),
+        project("failures", failed=3),
+        project("no-preview", ok=2),
+        project("input-gone", pending=2, input_exists=False),
+        project("input-gone-done", ok=2, exported_scans=2, input_exists=False, cover=PICTURE),
+        project("all-gone", has_manifest=False, output_exists=False, input_exists=False),
+        project("several", ok=2, input=None, input_exists=False, several_inputs=True, cover=PICTURE),
+        project("empty"),
+    ]
+
+
+def test_each_project_shows_its_state_and_its_picture_or_a_placeholder():
+    out = run_page("home", {"projects": states()})
+    cards = {e["name"]: e for e in out["first"]["entries"]}
+    tags = {n: [t[1] for t in e["tags"]] for n, e in cards.items()}
+    assert tags == {
+        "fresh": ["not detected yet"],
+        "open": ["2 to review", "1 failed", "4 to do", "not exported"],
+        "unexported": ["not exported"],
+        "partly": ["2 to review", "partly exported (3 of 5)"],
+        "flagged": ["1 to review", "exported"],               # exported, but a scan is still to review: not all done
+        "rest-exported": ["2 failed", "exported"],            # of the scans that did not fail
+        "done": ["all done"],
+        "failures": ["3 failed"],                             # nothing that could be exported
+        "no-preview": ["not exported"],
+        "input-gone": ["input folder not found", "not detected yet"],
+        "input-gone-done": ["input folder not found", "all done"],
+        "all-gone": ["folders not found"],
+        "several": ["several input folders", "not exported"],
+        "empty": ["no scans"],
+    }
+    assert [t[0] for t in cards["open"]["tags"]] == ["needs_review", "failed", "detected", "plain"]      # the coloured counts
+    assert cards["done"]["tags"] == [["done", "all done"]]
+    assert cards["open"]["scans"] == "10 scans · 3 ok" and cards["empty"]["scans"] == ""
+    for name, e in cards.items():
+        assert e["forget"] == ["Remove from list"]
+        want = next(p for p in states() if p["name"] == name).get("cover")
+        if want:
+            assert e["picture"] == {"src": PICTURE, "loading": "lazy"} and e["placeholder"] is None, name
+        else:
+            assert e["picture"] is None, name
+    assert {n: e["placeholder"] for n, e in cards.items() if e["placeholder"]} == {
+        "fresh": "not detected yet", "failures": "failed: no crop yet", "no-preview": "no preview yet",
+        "input-gone": "input folder not found", "all-gone": "folders not found", "empty": "no scans"}
+    assert [n for n, e in cards.items() if e["cls"] == "pcard gone"] == ["all-gone"]
+    assert cards["several"]["paths"] == "several input folders  →  D:/out/several"
+    assert out["broken"]["picture"] is None and out["broken"]["placeholder"] == "no preview yet"      # the file went away
+
+
+def test_cards_are_the_default_and_the_switch_to_the_list_is_remembered():
+    out = run_page("home", {"projects": states()})
+    assert (out["first"]["box"], out["first"]["on"], out["first"]["stored"]) == ("cards", ["cards"], None)
+    assert out["first"]["pressed"] == ["true", "false"]
+    assert (out["list"]["box"], out["list"]["on"], out["list"]["stored"]) == ("list", ["list"], "list")
+    assert (out["cards"]["box"], out["cards"]["stored"]) == ("cards", "cards")
+    # the list says the same of each project, without pictures
+    strip = lambda e: {k: e[k] for k in ("name", "paths", "scans", "tags", "forget")}
+    assert [strip(e) for e in out["list"]["entries"]] == [strip(e) for e in out["first"]["entries"]]
+    assert {e["cls"] for e in out["list"]["entries"]} == {"proj", "proj gone"}
+    assert all(e["picture"] is None and e["placeholder"] is None for e in out["list"]["entries"])
+
+
+@pytest.mark.parametrize("stored, view", [("list", "list"), ("cards", "cards"), ("nonsense", "cards")])
+def test_a_stored_home_view_is_applied_on_load(stored, view):
+    out = run_page("home", {"projects": states()[:2], "storage": {"polaroid-home-view": stored}})
+    assert out["at_load"] == [view]                      # before the first answer of the server: no flicker
+    assert (out["first"]["box"], out["first"]["on"]) == (view, [view])
+
+
+def test_without_storage_the_home_switch_still_works():
+    out = run_page("home", {"projects": states()[:2], "blocked": True})
+    assert (out["first"]["box"], out["list"]["box"], out["list"]["stored"], out["cards"]["box"]) == ("cards", "list", None, "cards")
+
+
+def test_a_click_opens_a_project_by_its_output_folder_or_a_new_one_with_both():
+    out = run_page("home", {"projects": states()[:2]})
+    assert out["opened"] == [{"input": "D:/in/fresh", "output": "D:/out/fresh"}, {"output": "D:/out/open"}]
+
+
+# --------------------------------------------------------------------------- the home page: the export state
+def exported(name, ok=5, exported_scans=5, **kw):
+    return project(name, ok=ok, exported_scans=exported_scans, export_stamp=f"s-{name}", cover=PICTURE, busy=False, **kw)
+
+
+def answer(name, exported=5, stale=0, missing=0, scale_error=None, stamp=None):
+    return {"stamp": stamp or f"s-{name}", "exported": exported, "stale": stale, "missing": missing, "scale_error": scale_error}
+
+
+def out_of(name):
+    return f"D:/out/{name}"
+
+
+def export_case():
+    projects = [
+        exported("current"), exported("outdated"), exported("both", ok=6, exported_scans=4), exported("deleted"),
+        exported("no-scale"), exported("failing"), project("never", ok=2),
+    ]
+    answers = {out_of("current"): answer("current"), out_of("outdated"): answer("outdated", stale=2),
+               out_of("both"): answer("both", exported=4, stale=1), out_of("deleted"): answer("deleted", exported=0, missing=5),
+               out_of("no-scale"): answer("no-scale", scale_error="no profile x"), out_of("failing"): "fail"}
+    return {"projects": projects, "answers": answers, "changed": "outdated"}
+
+
+CHECKING = ["exported 5 of 5", "checking\u2026"]
+
+
+def test_the_export_state_arrives_one_project_after_another_after_the_page_has_rendered():
+    out = run_page("home_export", export_case())
+    first = out["rendered"]
+    assert first["tags"]["current"] == CHECKING and first["tags"]["both"] == ["exported 4 of 6", "checking\u2026"]
+    assert first["tags"]["never"] == ["not exported"]                       # nothing exported: nothing to ask
+    assert first["asked"] == [out_of("current")] and first["open"] == 1     # one request at a time, the list's order
+    names = ["current", "outdated", "both", "deleted", "no-scale", "failing"]
+    assert [s["asked"] for s in out["steps"]] == [[out_of(n) for n in names[:min(i + 2, 6)]] for i in range(6)]
+    assert all(s["open"] <= 1 for s in out["steps"])
+    assert out["steps"][0]["tags"]["current"] == ["all done"] and out["steps"][0]["tags"]["outdated"] == CHECKING
+    last = out["steps"][-1]
+    assert last["tags"] == {
+        "current": ["all done"],
+        "outdated": ["export outdated"],
+        "both": ["export outdated", "partly exported (4 of 6)"],
+        "deleted": ["not exported"],
+        "no-scale": ["exported 5 of 5", "export not checked"],
+        "failing": CHECKING,                                               # a failed request: as before, no message
+        "never": ["not exported"],
+    }
+    assert last["msg"] == "" and out["pictures_kept"]                       # only the tags are replaced
+    assert out["timeout"] == "timed out"
+
+
+def test_coming_back_asks_only_for_what_changed_and_leaving_stops_the_queue():
+    out = run_page("home_export", export_case())
+    # "outdated" has a new stamp and "failing" has no answer; the rest is kept
+    assert out["again"]["asked"] == [out_of("outdated")] and out["again"]["tags"]["current"] == ["all done"]
+    assert out["again_all"] == [out_of("outdated"), out_of("failing")]
+    assert out["list"]["asked"] == [] and out["list"]["tags"]["both"] == ["export outdated", "partly exported (4 of 6)"]
+    assert out["left"] == {"asked": [out_of("current")], "open": 0}         # the one on its way, nothing after it
+    assert out["on_screen_first"] == [out_of("failing")]                    # the last that wants a check is on screen
+
+
+def test_a_project_with_a_run_going_is_asked_for_only_after_the_run():
+    data = {"busy_poll_ms": 40, "projects": [exported("running"), exported("idle")],
+            "answers": {out_of("running"): answer("running"), out_of("idle"): answer("idle")}}
+    out = run_page("home_busy", data)
+    assert out["running"]["tags"] == [["exported 5 of 5", "run in progress"], ["all done"]]
+    assert out["running"]["asked"] == out["still"]["asked"] == [out_of("idle")]
+    assert out["ended"]["tags"] == [["all done"], ["all done"]]
+    assert out["ended"]["asked"] == [out_of("idle"), out_of("running")]      # the other answer is kept
+    assert out["ended"]["reads_after"] == 0                                  # nothing busy: no more looks
+    assert "window.POLAROID_BUSY_POLL_MS || 3000" in APP_JS.read_text(encoding="utf-8")      # the page's own interval
 
 
 # --------------------------------------------------------------------------- colours only in the variable blocks

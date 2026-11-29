@@ -35,11 +35,12 @@ header h1 { font-size: 15px; margin: 0; font-weight: 600; white-space: nowrap; }
 .where { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .spacer { flex: 1; }
 #actions { display: flex; gap: 8px; }
-.theme { display: flex; flex: none; }
-.theme button { font-size: 12px; padding: 3px 9px; border-radius: 0; margin-left: -1px; color: var(--dim); }
-.theme button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
-.theme button:last-child { border-radius: 0 6px 6px 0; }
-.theme button.on { color: var(--blue); border-color: var(--blue); position: relative; }
+/* a switch of two or three buttons: the theme, cards or list */
+.seg { display: flex; flex: none; }
+.seg button { font-size: 12px; padding: 3px 9px; border-radius: 0; margin-left: -1px; color: var(--dim); }
+.seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 6px 6px 0; }
+.seg button.on { color: var(--blue); border-color: var(--blue); position: relative; }
 button { font: inherit; color: var(--text); background: var(--btn); border: 1px solid var(--line); border-radius: 6px;
   padding: 6px 12px; cursor: pointer; white-space: nowrap; }
 button:hover:not(:disabled) { background: var(--btn-hover); }
@@ -72,10 +73,24 @@ label { display: block; color: var(--dim); font-size: 12px; margin: 10px 0 4px; 
 .proj .main:hover .nm { color: var(--blue); }
 .proj .nm { font-weight: 600; }
 .proj .paths { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.proj.gone { opacity: .55; }
-.counts { display: flex; gap: 10px; font-size: 12px; margin-top: 2px; flex-wrap: wrap; color: var(--dim); }
-.counts b { font-weight: 600; color: var(--text); }
-.counts .ok b { color: var(--green); } .counts .needs_review b { color: var(--amber); } .counts .failed b { color: var(--red); }
+.proj.gone, .pcard.gone { opacity: .55; }
+.row.head { margin-bottom: 8px; }
+.row.head h2 { margin: 0; }
+.line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.line .small { font-size: 12px; }
+/* the cards view of the home page */
+#projects.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.pcard { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+.pcard:hover { border-color: var(--blue); }
+.pcard .main { cursor: pointer; flex: 1; }
+.pcard .img { height: 170px; background: var(--shot); display: flex; align-items: center; justify-content: center; }
+.pcard .img img { max-width: 100%; max-height: 100%; display: block; }
+.pcard .img .none { color: var(--over-text); font-size: 12px; text-align: center; padding: 0 12px; }
+.pcard .meta { padding: 7px 9px 4px; }
+.pcard .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pcard .main:hover .nm { color: var(--blue); }
+.pcard .paths { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pcard > button { align-self: flex-end; font-size: 12px; margin: 0 4px 4px; }
 
 #project > .panel { max-width: 1400px; }
 .runbar .bar { flex: 1; height: 10px; background: var(--field); border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
@@ -108,6 +123,9 @@ label { display: block; color: var(--dim); font-size: 12px; margin: 10px 0 4px; 
 .badge.ok { color: var(--green); border-color: var(--green); }
 .badge.failed { color: var(--red); border-color: var(--red); }
 .badge.detected { color: var(--blue); border-color: var(--blue); }
+.badge.done { color: var(--text); background: var(--primary); border-color: var(--primary-line); font-weight: 600; }
+.tags.state { gap: 4px; }
+.badge.checking { border-color: transparent; font-style: italic; padding: 0 2px; }
 .tags { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .tags .x { font-size: 11px; color: var(--dim); }
 .warns { font-size: 11px; color: var(--dim); margin: 0; padding-left: 14px; }

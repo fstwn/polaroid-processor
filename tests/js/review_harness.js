@@ -9,8 +9,9 @@
 //   image_ms: how long an image takes to load (default 0), to play a loaded machine.
 // The stub is only as big as the page needs: elements with value, children, a class list and listeners, a canvas whose 2d
 // context accepts every call, Image whose onload fires after image_ms, matchMedia (wide), and a pointer/keyboard dispatch.
-// idle() (also called before the first step and after each one) returns when no fetch and no image load is pending: the
-// page's promise chains are done by then, and what is left waits for the user (a question) or a timer (the live poll).
+// idle() (also called before the first step and after each one) returns when no image load is pending: fetches answer at
+// once, so the page's promise chains are done by then, and what is left waits for the user (a question) or a timer (the
+// live poll).
 "use strict";
 const fs = require("fs");
 const vm = require("vm");
@@ -55,12 +56,8 @@ const document = {
 const calls = [], posted = [];
 const routes = spec.routes || {};
 const used = {};
-const pending = { fetches: 0, images: 0 };
+const pending = { images: 0 };      // no count for fetches: the canned answers are synchronous (a delayed one would need it)
 async function fetch(path, opt) {
-  pending.fetches += 1;
-  try { return answer(path, opt); } finally { pending.fetches -= 1; }
-}
-function answer(path, opt) {
   const method = opt && opt.method ? opt.method : "GET";
   const body = opt && opt.body ? JSON.parse(opt.body) : undefined;
   calls.push({ method, path, body });
@@ -92,8 +89,8 @@ async function idle() {
   const end = Date.now() + IDLE_LIMIT_MS;
   for (;;) {
     await new Promise((r) => setTimeout(r, 1));      // a macrotask turn: every promise chain queued so far has run
-    if (!pending.fetches && !pending.images) return;
-    if (Date.now() > end) throw new Error(`page not idle after ${IDLE_LIMIT_MS} ms: ${pending.fetches} fetches, ${pending.images} image loads pending`);
+    if (!pending.images) return;
+    if (Date.now() > end) throw new Error(`page not idle after ${IDLE_LIMIT_MS} ms: ${pending.images} image loads pending`);
   }
 }
 const loc = { hash: spec.hash ? "#" + spec.hash : "", origin: "http://x" };

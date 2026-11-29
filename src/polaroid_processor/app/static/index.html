@@ -41,7 +41,7 @@
   <span id="where" class="where"></span>
   <span class="spacer"></span>
   <span id="actions"></span>
-  <span class="theme" role="group" aria-label="Theme">
+  <span class="seg theme" role="group" aria-label="Theme">
     <button id="theme-light" title="Light theme">Light</button>
     <button id="theme-dark" title="Dark theme">Dark</button>
     <button id="theme-system" title="Follow the system's setting">System</button>
@@ -75,7 +75,14 @@
     </div>
   </div>
   <div class="panel">
-    <h2>Recent projects</h2>
+    <div class="row head">
+      <h2>Recent projects</h2>
+      <span class="spacer"></span>
+      <span class="seg" role="group" aria-label="Show projects as">
+        <button id="home-cards" title="Cards with a picture of each project">Cards</button>
+        <button id="home-list" title="One line per project">List</button>
+      </span>
+    </div>
     <div id="projects"></div>
   </div>
 </section>

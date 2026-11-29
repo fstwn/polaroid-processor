@@ -5,6 +5,8 @@ mapping come from the review server). Routes::
 
     GET  /                                      the page (static files under /static/)
     GET  /api/home                              recent projects with counts, recent input folders
+    GET  /api/home/cover?output=<path>          the picture of a project on the recent list (a crop preview)
+    GET  /api/home/export?output=<path>         its export state (exported, outdated), or {"busy": true} during a run
     POST /api/browse                            body {"initial": path}: native folder dialog, {"path": ...}
     GET  /api/ping                              who answers: another launch finds a running app with it
     GET  /api/project/settings                  the settings panel's fields of the open project
@@ -40,12 +42,14 @@ from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable, List, Optional
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from .. import __version__, api
+from ..lock import holder
 from ..review.server import Handler, LocalServer, NotFound
 from .fix import FixApp
-from .project import Project, load_manifest, input_folder_of, list_inputs, project_summary
+from .project import (Project, export_check, export_stamp, input_folder_of, list_inputs, load_manifest,
+                      project_summary)
 from .settings import FieldErrors
 from .store import Store, same_path
 
@@ -96,11 +100,41 @@ class AppState:
     def home(self) -> dict:
         projects = []
         for p in self.store.projects():
-            info = project_summary(p.get("input"), p["output"])
+            info = dict(project_summary(p.get("input"), p["output"]))      # a copy: the summary is cached
+            info["export_stamp"] = export_stamp(p["output"], info.pop("export_sources"))
+            info["busy"] = self.busy(p["output"])
+            cover = info.pop("cover")
+            if cover:
+                info["cover"] = f"/api/home/cover?output={quote(p['output'], safe='')}&rev={quote(cover['rev'])}"
             projects.append({**p, "name": Path(p["output"]).name, **info,
                              "open": bool(self.project and same_path(self.project.output, p["output"]))})
         return {"projects": projects, "recent_inputs": self.store.recent_inputs(),
                 "current": self.project.record() if self.project else None}
+
+    def busy(self, output: str) -> bool:
+        """A run works on this output folder: one of this app (also one still stopping) or of another process."""
+        mine = [self.project] + self._closing
+        return any(p and p.running and same_path(p.output, output) for p in mine) or holder(output) is not None
+
+    def _listed(self, output: str) -> Optional[dict]:
+        """The project of the recent list with this output folder; the home page's routes serve no other folder."""
+        return next((p for p in self.store.projects() if output and same_path(p["output"], output)), None)
+
+    def export_of(self, output: str) -> dict:
+        p = self._listed(output)
+        if p is None:
+            raise LookupError(output)
+        if self.busy(p["output"]):
+            return {"busy": True}      # no work next to a run; the page asks again when it has ended
+        return export_check(p.get("input"), p["output"])
+
+    def cover_file(self, output: str) -> Path:
+        """The picture file of a project on the recent list; no other folder is served."""
+        p = self._listed(output)
+        cover = project_summary(p.get("input"), p["output"])["cover"] if p else None
+        if not cover or not Path(cover["file"]).is_file():
+            raise LookupError(output)
+        return Path(cover["file"])
 
     def browse(self, initial: str = "") -> dict:
         start = initial if initial and Path(initial).is_dir() else ""
@@ -244,6 +278,15 @@ class AppHandler(Handler):
                 return self._json({"app": "polaroid-app", "version": __version__, "pid": os.getpid()})
             if segs == ["api", "home"]:
                 return self._json(st.home())
+            if segs in (["api", "home", "cover"], ["api", "home", "export"]):
+                output = parse_qs(urlsplit(self.path).query).get("output", [""])[0]
+                try:
+                    if segs[2] == "export":
+                        return self._json(st.export_of(output))
+                    path = st.cover_file(output)
+                except LookupError as e:
+                    raise NotFound(f"project {e}") from None
+                return self._send(200, path.read_bytes(), "image/jpeg")
             if segs == ["api", "project"]:
                 return self._json({"project": st.project.record() if st.project else None})
             if len(segs) == 3 and segs[:2] == ["api", "project"]:

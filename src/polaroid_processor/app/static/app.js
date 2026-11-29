@@ -6,7 +6,7 @@ if (startFilter) history.replaceState(null, "", location.pathname);
 const SETTING_FIELDS = ["margin_mm", "photo_crop", "photo_bleed_mm", "flatten", "shadows", "high_on", "high_edge", "high_quality", "web_on", "web_edge",
   "web_quality", "ppi", "profile", "tiff_compression", "interpolation", "overlay"];
 const META_FIELDS = ["title", "author", "copyright", "description", "keywords", "date_taken"];
-const S = { shownMeta: {}, view: "home", project: null, rev: null, filter: "all", cards: new Map(), keys: [], scans: [], prog: null, timer: null };
+const S = { shownMeta: {}, view: "home", home: null, exports: new Map(), stateBoxes: new Map(), homeTimer: null, project: null, rev: null, filter: "all", cards: new Map(), keys: [], scans: [], prog: null, timer: null };
 
 // ---------------------------------------------------------------- helpers
 function el(tag, cls, text, attrs) {
@@ -56,26 +56,13 @@ function defaultOutput(input) {
   return p ? p + "_processed" : "";
 }
 
-function countLine(c) {
-  const parts = [];
-  const add = (cls, n, label) => { if (n) { const s = el("span", cls); s.append(el("b", null, n), " " + label); parts.push(s); } };
-  const wrap = el("div", "counts");
-  const s = el("span"); s.append(el("b", null, c.total), " " + (c.total === 1 ? "scan" : "scans")); parts.push(s);
-  add("ok", c.ok, "ok");
-  add("needs_review", c.needs_review, "needs review");
-  add("failed", c.failed, "failed");
-  add("exported", c.exported, "exported");
-  add("todo", c.pending + c.detected, "to do");
-  parts.forEach((p) => wrap.append(p));
-  return wrap;
-}
-
 // ---------------------------------------------------------------- views
 function setView(v) {
   S.view = v;
   $("home").hidden = v !== "home";
   $("project").hidden = v !== "project";
   clearTimeout(S.timer);
+  stopExportChecks();
   const actions = $("actions");
   actions.textContent = "";
   showMsg("");
@@ -107,22 +94,220 @@ async function openProject(body) {
   if (p) enterProject(p);
 }
 
+// The state of a project, for both views of the home page: `tags` as [class, text, tooltip], `scans` the dim count
+// line, `placeholder` what a card without a picture says, `gone` when there is nothing left to open.
+function projectState(p) {
+  const c = p.counts;
+  const todo = c.pending + c.detected;
+  const checked = c.ok + c.needs_review + c.failed + c.detected;
+  const gone = !p.has_manifest && !p.input_exists;
+  const out = { tags: [], scans: c.total ? plural(c.total, "scan") + (c.ok ? ` · ${c.ok} ok` : "") : "", gone, placeholder: "" };
+  const tag = (cls, text, title) => out.tags.push([cls, text, title]);
+  if (gone) {
+    tag("failed", "folders not found", "Neither the input folder nor results in the output folder are there");
+    out.placeholder = "folders not found";
+    return out;
+  }
+  if (p.several_inputs) tag("plain", "several input folders", "The scans of this project come from more than one folder");
+  else if (!p.input_exists) tag("needs_review", "input folder not found", "The scans cannot be detected again until the folder is back");
+  if (!c.total) {
+    tag("plain", "no scans");
+    out.placeholder = "no scans";
+    return out;
+  }
+  if (!checked) {
+    tag("plain", "not detected yet");
+    out.placeholder = p.input_exists ? "not detected yet" : "input folder not found";
+    return out;
+  }
+  const onlyFailed = c.failed && !(c.ok + c.needs_review + c.detected);
+  out.placeholder = !p.input_exists && !p.several_inputs ? "input folder not found" : onlyFailed ? "failed: no crop yet" : "no preview yet";
+  if (c.needs_review) tag("needs_review", `${c.needs_review} to review`);
+  if (c.failed) tag("failed", `${c.failed} failed`);
+  if (todo) tag("detected", `${todo} to do`, "Scans not checked yet");
+  exportTags(p, c.total - c.failed, !(c.needs_review || c.failed || todo), tag);
+  if (p.busy) tag("detected", "run in progress");
+  return out;
+}
+
+// Exported, of the `could` scans that did not fail. The manifest alone says which scans have an export (`exported_scans`);
+// whether those are up to date comes from a second request per project (`p.export_stamp` marks that there is something
+// to ask). Until it answers, the line stays "exported n of m" with a quiet mark, and "all done" is not claimed.
+function exportTags(p, could, settled, tag) {
+  if (!could) return;
+  const answer = exportAnswer(p);
+  const count = (n) => `exported ${n} of ${could}`;
+  if (p.export_stamp && !answer) {
+    tag("plain", count(p.exported_scans));
+    if (!p.busy) tag("checking", "checking\u2026", "Looking whether the exports are up to date");
+    return;
+  }
+  if (answer && answer.scale_error) {
+    tag("plain", count(p.exported_scans));
+    tag("needs_review", "export not checked", `The scale cannot be worked out: ${answer.scale_error}`);
+    return;
+  }
+  const done = answer ? answer.exported : p.exported_scans;
+  const gone = answer && answer.missing ? `The export files of ${plural(answer.missing, "scan")} are missing` : undefined;
+  const stale = answer ? answer.stale : 0;
+  if (stale) tag("needs_review", "export outdated", `${plural(stale, "export")} changed since: outline, settings, scale or metadata`);
+  if (!done) tag("plain", "not exported", gone);
+  else if (done < could) tag("plain", `partly exported (${done} of ${could})`, gone);
+  else if (!stale && settled) tag("done", "all done", "Every scan is ok and exported");
+  else if (!stale) tag("ok", "exported", "Every scan that did not fail is exported");
+}
+
+// ---- the export state: one project after another, after the page has rendered
+const EXPORT_TIMEOUT_MS = 60000;
+const BUSY_POLL_MS = window.POLAROID_BUSY_POLL_MS || 3000;      // the page harness sets a short one
+let exportTurn = 0;      // a queue stops as soon as a newer one starts or the home page is left
+
+function exportAnswer(p) {
+  const a = S.exports.get(p.output);
+  return a && a.stamp === p.export_stamp ? a : null;      // kept while nothing it depends on changed
+}
+const wantsExport = (p) => !!p.export_stamp && !p.busy && !exportAnswer(p);
+
+function stopExportChecks() {
+  exportTurn += 1;
+  clearTimeout(S.homeTimer);
+}
+
+function withTimeout(promise, ms) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("timed out")), ms);
+    promise.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
+function showState(p) {      // only the tags: the picture stays as it is
+  const old = S.stateBoxes.get(p.output);
+  if (!old) return;
+  const box = stateTags(projectState(p));
+  old.replaceWith(box);
+  S.stateBoxes.set(p.output, box);
+}
+
+function onScreen(p) {
+  const box = S.stateBoxes.get(p.output);
+  if (!box || !box.getBoundingClientRect) return false;
+  const r = box.getBoundingClientRect();
+  return r.bottom > 0 && r.top < window.innerHeight;
+}
+
+async function checkExports() {
+  const turn = ++exportTurn;
+  const todo = S.home.projects.filter(wantsExport);
+  todo.sort((a, b) => onScreen(b) - onScreen(a));      // what is on screen first, else the list's order
+  for (const p of todo) {
+    if (turn !== exportTurn || S.view !== "home") return;
+    let a;
+    try { a = await withTimeout(api(`/api/home/export?output=${encodeURIComponent(p.output)}`), EXPORT_TIMEOUT_MS); }
+    catch (e) { continue; }      // the line stays as it is, no error message; the next visit asks again
+    if (a.busy) { p.busy = true; watchBusy(); }
+    else {
+      S.exports.set(p.output, a);
+      p.export_stamp = a.stamp;
+    }
+    if (turn !== exportTurn) return;
+    showState(p);
+  }
+}
+
+// While a listed project has a run going (one just left is stopping, or another process works on it), look now and then
+// whether it has ended; the others keep their answers.
+function watchBusy() {
+  clearTimeout(S.homeTimer);
+  if (S.view !== "home" || !S.home.projects.some((p) => p.busy)) return;
+  S.homeTimer = setTimeout(async () => {
+    const turn = exportTurn;
+    let home;
+    try { home = await api("/api/home"); } catch (e) { home = null; }
+    if (turn !== exportTurn || S.view !== "home") return;      // the page was left or loaded again meanwhile
+    if (!home) { watchBusy(); return; }
+    const busy = (h) => h.projects.filter((p) => p.busy).map((p) => p.output).join("\n");
+    if (busy(home) !== busy(S.home)) showHome(home);
+    else watchBusy();
+  }, BUSY_POLL_MS);
+}
+
+function showHome(home) {
+  renderProjects(home);
+  checkExports();
+  watchBusy();
+}
+
+const HOME_VIEWS = ["cards", "list"];
+const HOME_VIEW_KEY = "polaroid-home-view";
+let homeViewKept = null;      // a choice the browser would not store: this page only
+function homeView() {
+  let v = homeViewKept;
+  try { v = v || window.localStorage.getItem(HOME_VIEW_KEY); } catch (e) { /* storage blocked */ }
+  return v === "list" ? "list" : "cards";      // cards on a first visit: picture and state at a glance
+}
+function setHomeView(v) {
+  try { window.localStorage.setItem(HOME_VIEW_KEY, v); homeViewKept = null; } catch (e) { homeViewKept = v; }
+  if (S.home) renderProjects(S.home); else showHomeView();
+}
+function showHomeView() {
+  const now = homeView();
+  for (const v of HOME_VIEWS) {
+    $("home-" + v).classList.toggle("on", v === now);
+    $("home-" + v).setAttribute("aria-pressed", String(v === now));
+  }
+}
+
+function stateTags(state) {
+  const box = el("div", "tags state");      // replaced on its own when the export state arrives
+  for (const [cls, text, title] of state.tags) box.append(el("span", "badge " + cls, text, title ? { title } : undefined));
+  return box;
+}
+
+// The picture of a project card: the preview of its first scan (loaded when it scrolls into view), else its state
+function cover(p, state) {
+  const box = el("div", "img");
+  const none = () => el("span", "none", state.placeholder || "no preview");
+  if (p.cover) {
+    const im = el("img", null, null, { alt: "", loading: "lazy" });
+    im.onerror = () => { box.textContent = ""; box.append(none()); };      // the file went away meanwhile
+    im.src = p.cover;
+    box.append(im);
+  } else box.append(none());
+  return box;
+}
+
+function projectEntry(p, view) {
+  const state = projectState(p);
+  const where = p.several_inputs ? "several input folders" : p.input || "input folder unknown";
+  const main = el("div", "main");
+  const meta = view === "cards" ? el("div", "meta") : main;
+  meta.append(el("div", "nm", p.name, { title: p.name }));
+  meta.append(el("div", "paths", where + "  →  " + p.output, { title: `${where}\n${p.output}` }));
+  const line = el("div", "line");
+  if (state.scans) line.append(el("span", "dim small", state.scans));
+  const tags = stateTags(state);
+  S.stateBoxes.set(p.output, tags);
+  line.append(tags);
+  meta.append(line);
+  if (view === "cards") main.append(cover(p, state), meta);
+  main.onclick = () => openProject(p.has_manifest ? { output: p.output } : { input: p.input, output: p.output });
+  const forget = el("button", "link", "Remove from list");
+  forget.onclick = async (ev) => { ev.stopPropagation(); await guarded(() => api("/api/project/forget", { output: p.output })); loadHome(); };
+  const entry = el("div", (view === "cards" ? "pcard" : "proj") + (state.gone ? " gone" : ""));
+  entry.append(main, forget);
+  return entry;
+}
+
 function renderProjects(home) {
+  S.home = home;
+  const view = homeView();
+  showHomeView();
   const box = $("projects");
   box.textContent = "";
+  box.className = home.projects.length ? view : "";
+  S.stateBoxes = new Map();
   if (!home.projects.length) { box.append(el("div", "dim", "No projects yet.")); }
-  for (const p of home.projects) {
-    const row = el("div", "proj" + (p.output_exists ? "" : " gone"));
-    const main = el("div", "main");
-    main.append(el("div", "nm", p.name));
-    main.append(el("div", "paths", (p.input || "input folder unknown") + "  →  " + p.output, { title: `${p.input}\n${p.output}` }));
-    main.append(countLine(p.counts));
-    main.onclick = () => openProject(p.has_manifest ? { output: p.output } : { input: p.input, output: p.output });
-    const forget = el("button", "link", "Remove from list");
-    forget.onclick = async (ev) => { ev.stopPropagation(); await guarded(() => api("/api/project/forget", { output: p.output })); loadHome(); };
-    row.append(main, forget);
-    box.append(row);
-  }
+  for (const p of home.projects) box.append(projectEntry(p, view));
   const chips = $("recent-inputs");
   chips.textContent = "";
   for (const path of home.recent_inputs) {
@@ -135,9 +320,12 @@ function renderProjects(home) {
 async function loadHome() {
   setView("home");
   const home = await guarded(() => api("/api/home"));
-  if (home) renderProjects(home);
+  if (home && S.view === "home") showHome(home);
 }
 
+for (const v of HOME_VIEWS) $("home-" + v).onclick = () => setHomeView(v);
+showHomeView();      // before the first /api/home answer, so the switch does not flicker
+window.addEventListener("storage", () => { if (S.view === "home" && S.home) renderProjects(S.home); });      // another tab
 $("in-path").addEventListener("input", syncOutput);
 $("out-path").addEventListener("input", () => { outEdited = true; });
 $("in-browse").onclick = () => browse("in-path");

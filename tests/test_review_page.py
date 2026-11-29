@@ -129,7 +129,8 @@ def test_an_untouched_start_rectangle_is_saved_as_a_first_crop_named_other():
 
 def test_the_harness_waits_for_slow_tiles_and_not_for_a_fixed_time():
     """On a loaded machine the first scan's tiles landed after a step's Save, and loadScan's end then cleared the message
-    of the save. The harness waits until no load is pending, however long the loads take."""
+    of the save. The harness waits until no load is pending, however long the loads take. With a fixed wait before the
+    first step, the step's idle() exposes the late clear."""
     out = run({"routes": routes(failed(), extra=SAVE_OK), "hash": "ticket.tif", "embed": True, "image_ms": 150,
                "steps": ['$("save").click(); await idle(); return $("msg").textContent;']})
     assert out["results"][0].startswith("Saved ticket.tif")

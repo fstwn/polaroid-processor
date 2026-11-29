@@ -5,6 +5,7 @@ thread, keeps the crop previews up to date, and re-evaluates a scan after a fix.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -17,7 +18,7 @@ from urllib.parse import quote
 import cv2
 import numpy as np
 
-from .. import api
+from .. import __version__, api
 from ..detection import quad_size
 from ..geometry import homography
 from ..imageio import load_rgb
@@ -98,6 +99,17 @@ def export_plan(m: Manifest, settings) -> Dict[str, tuple]:
     return out
 
 
+def judged_plan(m: Manifest, settings) -> Dict[str, tuple]:
+    """:func:`export_plan` as the grid and the home page use it: a scan fixed by hand (here, on the command line, by an
+    agent) is judged again first, in memory only."""
+    fixed = [k for k, e in m.items()
+             if (e.get("override") or e.get("window_fix") or e.get("item_fix") or e.get("agent_crop"))
+             and e.get("status") == "needs_review"]
+    if fixed:
+        reevaluate(m, fixed, settings)
+    return export_plan(m, settings)
+
+
 def export_state(m: Manifest, e: Optional[dict], plan: Optional[tuple], settings) -> Optional[str]:
     """"done" (exported as a run would now), "headers" (exported as a run would now, but the text headers differ from
     the project's metadata: a run rewrites them in place), "tags" (only the scale differs: a run patches the resolution
@@ -169,11 +181,93 @@ def _file_sig(path: Path) -> Optional[Tuple[int, int]]:
         return None
 
 
+def preview_path(output: str, e: Optional[dict]) -> Optional[Path]:
+    """The crop preview file of a manifest entry; None without one, or when it does not lie in the preview folder."""
+    pv = (e or {}).get("preview")
+    if not pv:
+        return None
+    path = (Path(output) / pv["file"]).resolve()
+    return path if path.is_file() and (Path(output) / PREVIEW_DIR).resolve() in path.parents else None
+
+
+def cover_of(m: Optional[Manifest], output: str, names: List[str]) -> Optional[dict]:
+    """The picture of a project on the home page: the preview of the first scan, in the grid's order, that has one.
+    ``{"file": path, "rev": the preview's key}`` or None. No scan is read."""
+    if not m:
+        return None
+    for k in sorted(set(names) | set(m.scans)):
+        e = m.get(k)
+        path = preview_path(output, e)
+        if path:
+            return {"file": str(path), "rev": e["preview"].get("key", "")}
+    return None
+
+
 _SUMMARY: Dict[str, tuple] = {}
 
 
+def _export_sources(m: Optional[Manifest], output: str) -> Optional[dict]:
+    """What, besides the manifest, the export state of a project depends on: the folders its exported files lie in
+    (``dirs``) and the profiles file its scale comes from (``profiles``). None when nothing is exported: then there is no
+    state to work out."""
+    outs = [p for _, e in m.items() for p in (e.get("outputs") or {}).values()] if m else []
+    if not outs:
+        return None
+    s = m.data.get("settings") or {}
+    profiles = None
+    if s.get("profile"):
+        profiles = str(profiles_path(s.get("profiles_file")))
+    return {"dirs": sorted({str(Path(output))} | {str(m.abs(p).parent) for p in outs}), "profiles": profiles}
+
+
+def export_stamp(output: str, sources: Optional[dict]) -> Optional[str]:
+    """The cache key of :func:`export_check`, from file stamps alone: the manifest (scans, fixes, settings, metadata),
+    the folders of the exported files (a file removed, added or renamed there changes the folder's time) and the
+    profiles file. A file whose content alone changes is not noticed; the state does not depend on it. The folder's time
+    as the sign of a removed file holds on NTFS and ext4, but may not on exFAT or some network shares. None when there
+    is nothing to check."""
+    if sources is None:
+        return None
+    paths = [str(Path(output) / MANIFEST_NAME)] + sources["dirs"] + ([sources["profiles"]] if sources["profiles"] else [])
+    text = repr([__version__] + [(p, _file_sig(Path(p))) for p in paths])
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
+
+
+_EXPORT: Dict[str, dict] = {}
+
+
+def export_check(input_dir: Optional[str], output: str) -> dict:
+    """The export state of a project for the home page, the same as the grid works out: ``exported`` (scans that did not
+    fail whose export files are there), ``stale`` (of those, the ones a run would write or patch: outline, settings,
+    scale or metadata changed), ``missing`` (scans whose export files are gone) and ``scale_error`` (the scale cannot be
+    worked out: no states). Reads no scan, but costs time in proportion to the scans (more for scans without a ppi tag),
+    so it is cached by :func:`export_stamp` and ``/api/home`` does not call it."""
+    stamp = export_stamp(output, project_summary(input_dir, output)["export_sources"])
+    hit = _EXPORT.get(output)
+    if hit and hit["stamp"] == stamp:
+        return hit
+    answer = {"stamp": stamp, "exported": 0, "stale": 0, "missing": 0, "scale_error": None}
+    m = load_manifest(output)
+    if m:
+        settings = settings_from_dict(m.data.get("settings") or {})
+        answer["scale_error"] = scale_problem(settings)
+        if not answer["scale_error"]:
+            plans = judged_plan(m, settings)
+            for k, e in m.items():
+                state = export_state(m, e, plans.get(k), settings)
+                if state in ("done", "tags", "headers", "outdated"):
+                    answer["exported"] += 1
+                    answer["stale"] += state != "done"
+                elif state == "none" and e.get("outputs"):
+                    answer["missing"] += 1
+    _EXPORT[output] = answer
+    return answer
+
+
 def project_summary(input_dir: Optional[str], output: str) -> dict:
-    """Counts of a project for the home page; cached by the manifest's and the input folder's stamps."""
+    """What the home page shows of a project, from the manifest and the folder listings alone: the counts, the cover
+    picture, ``exported_scans`` (scans that did not fail and have an export) and ``several_inputs`` (its scans come
+    from more than one folder). Cached by the manifest's and the input folder's stamps."""
     sig = (_file_sig(Path(output) / MANIFEST_NAME), _file_sig(Path(input_dir)) if input_dir else None)
     hit = _SUMMARY.get(output)
     if hit and hit[0] == sig:
@@ -182,8 +276,13 @@ def project_summary(input_dir: Optional[str], output: str) -> dict:
         m = load_manifest(output)
     except (OSError, ValueError):
         m = None
-    info = {"counts": count_scans(m, list_inputs(input_dir)), "has_manifest": m is not None,
-            "output_exists": Path(output).is_dir(), "input_exists": bool(input_dir and Path(input_dir).is_dir())}
+    names = list_inputs(input_dir)
+    entries = [e for _, e in m.items()] if m else []
+    info = {"counts": count_scans(m, names), "has_manifest": m is not None,
+            "output_exists": Path(output).is_dir(), "input_exists": bool(input_dir and Path(input_dir).is_dir()),
+            "exported_scans": sum(1 for e in entries if e.get("outputs") and e.get("status") != "failed"),
+            "several_inputs": len({str(Path(e["input"]).parent) for e in entries if e.get("input")}) > 1,
+            "cover": cover_of(m, output, names), "export_sources": _export_sources(m, output)}
     _SUMMARY[output] = (sig, info)
     return info
 
@@ -336,13 +435,7 @@ class Project:
                     p = profiles_path(settings.profiles_file)
                     profiles = (p, _file_sig(p))
             if m and not scale_error:
-                # a scan fixed by hand (here, on the command line, by an agent) is judged again, in memory only
-                fixed = [k for k, e in m.items()
-                         if (e.get("override") or e.get("window_fix") or e.get("item_fix") or e.get("agent_crop"))
-                         and e.get("status") == "needs_review"]
-                if fixed:
-                    reevaluate(m, fixed, settings)
-                plans = export_plan(m, settings)
+                plans = judged_plan(m, settings)
             keys = sorted(set(names) | set(m.scans if m else {}))
             scans = [self._record(m, k, m.get(k) if m else None, margin, flatten, None if scale_error else plans, settings)
                      for k in keys]
@@ -589,12 +682,8 @@ class Project:
 
     def preview_file(self, key: str) -> Path:
         m = load_manifest(self.output)
-        e = m.get(key) if m else None
-        pv = (e or {}).get("preview")
-        if not pv:
-            raise LookupError(key)
-        path = (self.out_dir / pv["file"]).resolve()
-        if not path.is_file() or (self.out_dir / PREVIEW_DIR).resolve() not in path.parents:
+        path = preview_path(self.output, m.get(key) if m else None)
+        if path is None:
             raise LookupError(key)
         return path
 

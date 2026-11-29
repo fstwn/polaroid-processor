@@ -64,6 +64,7 @@ function fakeEl(id, tag) {
     querySelector() { return null; }, querySelectorAll() { return []; }, focus() {},
     append(...cs) { for (const c of cs) { if (c && typeof c === "object") c.parent = e; e.children.push(c); } },
     remove() { if (e.parent) e.parent.children = e.parent.children.filter((c) => c !== e); e.parent = null; },
+    replaceWith(n) { const p = e.parent; if (!p) return; p.children[p.children.indexOf(e)] = n; n.parent = p; e.parent = null; },
   };
   let text = "", v = "";
   Object.defineProperty(e, "textContent", { get() { return text; }, set(x) { text = String(x); e.children = []; } });
@@ -370,20 +371,177 @@ SCENARIOS.theme = {
   },
 };
 
-const sent = [], listeners = {};
+// which side of the home switch is on, as the scripts left it: before any answer of the server
+let switchAtLoad = [];
+// the home page: the switch between cards and list, and what each project shows; argv[4] is {projects, storage, blocked}
+SCENARIOS.home = {
+  settings: BASE,
+  async run(h, input) {
+    const text = (e) => (e.children.length ? e.children.map((c) => (typeof c === "string" ? c : text(c))).join("") : e.textContent);
+    const all = (e, test) => (e.children || []).flatMap((c) => (typeof c === "string" ? [] : [...(test(c) ? [c] : []), ...all(c, test)]));
+    const one = (e, cls) => all(e, (c) => c.className === cls)[0];
+    const entry = (e) => {
+      const img = one(e, "img"), pic = img && all(img, (c) => c.tag === "img")[0];
+      const line = one(e, "line"), scans = one(line, "dim small");
+      return { cls: e.className, name: text(one(e, "nm")), paths: text(one(e, "paths")), scans: scans ? text(scans) : "",
+               tags: one(line, "tags state").children.map((t) => [t.className.replace("badge ", ""), text(t)]),
+               picture: pic ? { src: pic.src, loading: pic.attrs.loading } : null,
+               placeholder: img && !pic ? text(img) : null, forget: all(e, (c) => c.tag === "button").map(text) };
+    };
+    const view = () => ({
+      box: h.el("projects").className, on: ["cards", "list"].filter((v) => h.classes("home-" + v).has("on")),
+      pressed: ["cards", "list"].map((v) => h.el("home-" + v).attrs["aria-pressed"]),
+      stored: store.get("polaroid-home-view") || null, entries: h.el("projects").children.map(entry),
+    });
+    this.home = { projects: input.projects, recent_inputs: [], current: null };
+    await h.settle();                          // the page's own start has loaded the home page
+    const out = { at_load: switchAtLoad, first: view() };
+    const broken = input.projects.findIndex((p) => p.cover);
+    if (broken >= 0 && out.first.box === "cards") {      // the picture's file is gone: the placeholder takes its place
+      const img = one(h.el("projects").children[broken], "img");
+      img.children[0].onerror();
+      out.broken = entry(h.el("projects").children[broken]);
+    }
+    h.el("home-list").onclick();
+    out.list = view();
+    h.el("home-cards").onclick();
+    out.cards = view();
+    h.call("tick = async () => {}");
+    for (const e of h.el("projects").children) await e.children[0].onclick();
+    out.opened = posts.filter((p) => p.path === "/api/project/open").map((p) => p.body);
+    return out;
+  },
+};
+
+// the export state the home page asks for per project. argv[4] is {projects, answers}: answers by output folder, each
+// an answer of /api/home/export or "fail". Every request is held until the scenario releases it.
+SCENARIOS.home_export = {
+  settings: BASE,
+  async run(h, input) {
+    const text = (e) => (e.children.length ? e.children.map((c) => (typeof c === "string" ? c : text(c))).join("") : e.textContent);
+    const all = (e, test) => (e.children || []).flatMap((c) => (typeof c === "string" ? [] : [...(test(c) ? [c] : []), ...all(c, test)]));
+    const entries = () => h.el("projects").children;
+    const tags = () => Object.fromEntries(entries().map((e) => [text(all(e, (c) => c.className === "nm")[0]),
+      all(e, (c) => c.className === "tags state")[0].children.map(text)]));
+    const projects = input.projects;
+    const asked = [], waiting = [];
+    let homes = 0;
+    this.projects = projects;
+    Object.defineProperty(this, "home", { configurable: true, get: () => { homes += 1; return { projects: JSON.parse(JSON.stringify(this.projects)), recent_inputs: [], current: null }; } });
+    this.exportReply = (output) => new Promise((resolve, reject) => {
+      asked.push(output);
+      waiting.push(() => { const a = input.answers[output]; if (a === "fail") reject(new Error("no connection")); else resolve(a); });
+    });
+    const release = async () => { waiting.shift()(); await h.settle(); };
+    const drain = async () => { while (waiting.length) await release(); };
+    const state = () => ({ tags: tags(), asked: asked.slice(), open: waiting.length, msg: h.el("msg").textContent });
+    await h.settle();
+    const pictures = () => entries().map((e) => all(e, (c) => c.tag === "img")[0]);
+    const before = pictures();
+    const out = { rendered: state(), steps: [] };
+    while (waiting.length) { await release(); out.steps.push(state()); }
+    out.pictures_kept = pictures().every((im, i) => im === before[i]);
+    // the same page again: what is still valid is not asked for; a changed stamp is
+    asked.length = 0;
+    this.projects = projects.map((p) => (p.name === input.changed ? { ...p, export_stamp: "new" } : p));
+    await h.call("loadHome()");
+    await h.settle();
+    out.again = state();
+    await drain();
+    out.again_all = asked.slice();
+    // the other view shows the same without asking
+    asked.length = 0;
+    h.el("home-list").onclick();
+    out.list = state();
+    // leaving the home page stops the queue
+    h.call("S.exports = new Map(); tick = async () => {}");
+    h.el("home-cards").onclick();
+    asked.length = 0;
+    await h.call("loadHome()");
+    await h.settle();
+    await h.call('openProject({ output: "x" })');
+    await release();
+    await h.settle();
+    out.left = { asked: asked.slice(), open: waiting.length };
+    // what is on screen comes first
+    h.call("S.exports = new Map()");
+    await h.call("loadHome()");
+    await h.settle();
+    await drain();
+    h.call("S.exports = new Map()");
+    h.call("renderProjects(S.home)");
+    const last = projects.filter((p) => p.export_stamp).pop().output;
+    h.call("window.innerHeight = 500");
+    for (const p of projects) {
+      const top = p.output === last ? 10 : 2000;
+      h.call(`S.stateBoxes.get(${JSON.stringify(p.output)})`).getBoundingClientRect = () => ({ top, bottom: top + 20 });
+    }
+    asked.length = 0;
+    h.call("checkExports()");
+    out.on_screen_first = asked.slice();
+    await drain();
+    out.homes = homes;
+    out.timeout = await h.call("withTimeout(new Promise(() => {}), 20).then(() => 'answered', (e) => e.message)");
+    h.call('S.view = "project"; stopExportChecks()');
+    return out;
+  },
+};
+
+// a project with a run going is not asked for until the run has ended; argv[4] sets a short busy_poll_ms
+SCENARIOS.home_busy = {
+  settings: BASE,
+  async run(h, input) {
+    const text = (e) => (e.children.length ? e.children.map((c) => (typeof c === "string" ? c : text(c))).join("") : e.textContent);
+    const all = (e, test) => (e.children || []).flatMap((c) => (typeof c === "string" ? [] : [...(test(c) ? [c] : []), ...all(c, test)]));
+    const tags = () => h.el("projects").children.map((e) => all(e, (c) => c.className === "tags state")[0].children.map(text));
+    const asked = [];
+    let busy = true, reads = 0;
+    Object.defineProperty(this, "home", { configurable: true, get: () => { reads += 1; return { projects: input.projects.map((p, i) => ({ ...p, busy: i === 0 && busy })), recent_inputs: [], current: null }; } });
+    this.exportReply = async (output) => { asked.push(output); return input.answers[output]; };
+    const until = async (done) => {      // wait for what happens, not for a fixed time
+      const end = Date.now() + 10000;
+      while (!done()) {
+        if (Date.now() > end) throw new Error(`not reached: ${reads} reads of /api/home, asked ${asked}`);
+        await new Promise((r) => setTimeout(r, 5));
+      }
+    };
+    await h.settle();
+    const out = { running: { tags: tags(), asked: asked.slice() } };
+    const seen = reads;
+    await until(() => reads >= seen + 2);      // looks while the run still goes
+    out.still = { asked: asked.slice() };
+    busy = false;
+    await until(() => asked.length === 2);
+    await h.settle();
+    const after = reads;
+    await new Promise((r) => setTimeout(r, 4 * input.busy_poll_ms));
+    out.ended = { tags: tags(), asked: asked.slice(), reads_after: reads - after };
+    h.call('S.view = "project"; stopExportChecks()');
+    return out;
+  },
+};
+
+const sent = [], listeners = {}, posts = [];
 const history = { state: null, backs: 0, replaceState() {}, pushState(s) { this.state = s; }, back() { this.backs += 1; } };
 let scenario = null;
 async function fetch(path, opt) {
+  if (opt && opt.method === "POST") posts.push({ path, body: JSON.parse(opt.body) });
   if (opt && opt.method === "POST" && path === "/api/project/settings") sent.push(JSON.parse(opt.body));
   if (opt && opt.method === "POST" && path === "/api/project/settings" && scenario.refuse) {
     return { ok: false, status: 400, statusText: "Bad Request", json: async () => scenario.refuse };
   }
   const counts = { ok: 0, needs_review: 0, failed: 0, detected: 0, pending: 0, exported: 0, total: 0, to_export: 0, to_retag: 0, to_headers: 0 };
+  if (path.startsWith("/api/home/export?output=")) {
+    const answer = await scenario.exportReply(decodeURIComponent(path.slice(path.indexOf("=") + 1)));
+    return { ok: true, status: 200, json: async () => answer };
+  }
   const body = path === "/api/project/progress" ? { rev: "1", counts, run: null, previews_pending: 0, lock: null, can_run: true, scale_error: null }
     : path === "/api/project/scans" ? { rev: "1", counts, scans: [] }
     : path === "/api/project/settings" ? { settings: scenario.settings, profiles: scenario.profiles, running: false, locked_by: null }
     : path === "/api/project/metadata/preview" ? { scan: null, errors: {} }
-    : path === "/api/project" ? { project: null } : path === "/api/home" ? { projects: [], recent_inputs: [], current: null } : {};
+    : path === "/api/project" ? { project: null }
+    : path === "/api/home" ? scenario.home || { projects: [], recent_inputs: [], current: null }
+    : path === "/api/project/open" ? { input: "in", output: "out", name: "out" } : {};
   return { ok: true, status: 200, json: async () => body };
 }
 const search = (SCENARIOS[process.argv[3]] || {}).search || "";
@@ -396,11 +554,13 @@ const win = Object.assign(appPage.window, {
 const ctx = vm.createContext({
   document, window: win,
   location: { search, pathname: "/" }, history,
-  URLSearchParams, fetch, setTimeout, clearTimeout, setInterval() { return 0; }, clearInterval() {}, console,
+  URLSearchParams, encodeURIComponent, fetch, setTimeout, clearTimeout, setInterval() { return 0; }, clearInterval() {}, console,
   requestAnimationFrame() {}, getComputedStyle() { return {}; }, navigator: {}, EventSource: function () {},
 });
+if (input && input.busy_poll_ms) win.POLAROID_BUSY_POLL_MS = input.busy_poll_ms;
 vm.runInContext(themeScript(APP_PAGE), ctx, { filename: "theme.js" });
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), ctx, { filename: "app.js" });
+switchAtLoad = ["cards", "list"].filter((v) => document.getElementById("home-" + v).classList.contains("on"));
 
 scenario = SCENARIOS[process.argv[3]];
 if (!scenario) { console.error("unknown scenario " + process.argv[3]); process.exit(2); }
