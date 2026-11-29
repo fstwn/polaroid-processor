@@ -843,3 +843,14 @@ The size repair for the light path is built. Implementer report: `.dev/v030/d3/R
 - **Limits:** a group with fewer than 5 prints gets no reference and no repair. A tape edge or pen stroke parallel to the print edge within 0.6 mm of the expected line could be taken (the scan stays in review). Untested: black-frame prints (expected about 0.03 to 0.06 mm inside D1's line) and damaged camera shots. Light-background scans in holder folders can enter in principle, but none does today.
 - **Review** (Fable 5.1, read-only): "ready to commit", no correctness bug. The README now says an overridden scan keeps the warning only for information.
 - **Full suite** on the worktree's package (no `PYTHONPATH`): 907 passed, 40 skipped, 10 xfailed, 0 failed, in 28 min. The D3 diff had the same hash before and after the run.
+
+## Release 0.3.0 (2026-11-29)
+
+The v0.3 round is complete: app slices 1 to 4 and detector steps D1 to D3, all pushed to `origin/main` (`fb5e6ff..424c025`).
+
+- **Version** 0.3.0 (`424c025`), in `pyproject.toml` and `polaroid_processor.__version__`.
+- **Every export is outdated after the bump** (user decision, accepted knowingly). The package version is part of every export key and export base (`Settings._key`). A scan whose stored key differs is rendered again, and the retag shortcut needs a matching base, so the next Export of each project renders all its scans again. The three tests that pin the export key (`test_metadata_pipeline.py`, `test_hand_crop.py`, `test_photo_crop.py`) now carry the 0.3.0 values. The alternative, a separate export-format constant that changes only when the rendering changes, was offered and not chosen; it remains an option for the next release.
+- **Full suite** at `424c025`: 941 passed, 40 skipped, 10 xfailed, 0 failed, in 30 min.
+- **Skill:** the installed copy in `~/.claude/skills/polaroid-processor/` was refreshed from the repo (the `size_repair` paragraph from D3).
+- **User to do:** restart the app (port 8780) so that it runs 0.3.0, rerun Detect on `999999_Polaroids_Misc_2010er`, export again where wanted.
+- **Follow-ups seen, not filed:** the grid page keeps polling a stopped server without backoff; native form widgets in dark mode have no `color-scheme` (the user's call); 6 of 41 flatbed labels still miss (`known_failure`): 22, 23 and 35 on their untouched bottom sides (0.204 to 0.224 mm), one white frame on its left side (0.21 mm), and the curled or curved prints 33 and 34 (by decision, no edge to move to).
