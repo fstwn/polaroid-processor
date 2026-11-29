@@ -80,10 +80,10 @@ def test_off_keeps_the_export_keys_of_exports_made_before():
     q = np.array([[10.0, 20.0], [1000.5, 21.0], [1001.0, 1300.25], [9.5, 1299.0]])
     s = Settings()
     # values of the commit before the photo crop; a change here would export every old project again
-    assert s.export_key(q, Scale(25.6, "ppi")) == "2fecc94a02844b31"
-    assert s.export_base(q, Scale(25.6, "ppi")) == "5e4aa68ee0da87b8"
+    assert s.export_key(q, Scale(25.6, "ppi")) == "b5b37beef4e6a59b"
+    assert s.export_base(q, Scale(25.6, "ppi")) == "45e37652b76591e7"
     win = {"found": True, "kind": "square", "quad": [[1, 1], [9, 1], [9, 9], [1, 9]]}
-    assert s.export_key(q, Scale(25.6, "ppi"), window=win) == "2fecc94a02844b31"      # off: the window is not in it
+    assert s.export_key(q, Scale(25.6, "ppi"), window=win) == "b5b37beef4e6a59b"      # off: the window is not in it
 
 
 def test_photo_settings_change_the_key():

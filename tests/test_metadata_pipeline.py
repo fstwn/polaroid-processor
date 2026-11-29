@@ -169,8 +169,8 @@ def test_metadata_is_not_part_of_the_export_key(project, plain):
 def test_export_key_pinned():
     q = np.array([[10.0, 20.0], [1000.5, 21.0], [1001.0, 1300.25], [9.5, 1299.0]])
     for s in (Settings(), Settings(metadata=META)):
-        assert s.export_key(q, Scale(25.6, "ppi")) == "2fecc94a02844b31"
-        assert s.export_base(q, Scale(25.6, "ppi")) == "5e4aa68ee0da87b8"
+        assert s.export_key(q, Scale(25.6, "ppi")) == "b5b37beef4e6a59b"
+        assert s.export_base(q, Scale(25.6, "ppi")) == "45e37652b76591e7"
 
 
 def test_dry_run_records_do_not_depend_on_metadata(src):

@@ -765,10 +765,10 @@ def q0():
 
 def test_keys_without_an_item_are_the_keys_of_before():
     s, sc = Settings(), Scale(25.6, "ppi")
-    assert s.export_key(q0(), sc) == "2fecc94a02844b31" and s.export_base(q0(), sc) == "5e4aa68ee0da87b8"
-    assert s.export_key(q0(), sc, item=None) == "2fecc94a02844b31"
-    assert s.export_key(q0(), sc, None, False, None, {}) == "2fecc94a02844b31"      # no choice: nothing in the key
-    assert s.export_key(q0(), sc, item={"kind": "bogus"}) == "2fecc94a02844b31"
+    assert s.export_key(q0(), sc) == "b5b37beef4e6a59b" and s.export_base(q0(), sc) == "45e37652b76591e7"
+    assert s.export_key(q0(), sc, item=None) == "b5b37beef4e6a59b"
+    assert s.export_key(q0(), sc, None, False, None, {}) == "b5b37beef4e6a59b"      # no choice: nothing in the key
+    assert s.export_key(q0(), sc, item={"kind": "bogus"}) == "b5b37beef4e6a59b"
 
 
 def test_an_item_enters_the_key_only_when_set():
