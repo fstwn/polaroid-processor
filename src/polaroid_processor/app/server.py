@@ -1,14 +1,16 @@
 """Local web server of the app.
 
 A stdlib ``http.server`` bound to 127.0.0.1 (host and origin checks, JSON helpers and error
-mapping come from the review server). Routes::
+mapping come from the review server). Pages may be framed only by the app itself, or also by one loopback
+origin and its twin (``--frame-ancestor``, see :func:`frame_ancestor_origins`). Routes::
 
     GET  /                                      the page (static files under /static/)
     GET  /api/home                              recent projects with counts, recent input folders
     GET  /api/home/cover?output=<path>          the picture of a project on the recent list (a crop preview)
     GET  /api/home/export?output=<path>         its export state (exported, outdated), or {"busy": true} during a run
     POST /api/browse                            body {"initial": path}: native folder dialog, {"path": ...}
-    GET  /api/ping                              who answers: another launch finds a running app with it
+    GET  /api/ping                              who answers: another launch finds a running app with it;
+                                                "frame_ancestors" lists the extra origins that may frame the pages
     GET  /api/project/settings                  the settings panel's fields of the open project
     POST /api/project/settings                  body: fields to change (refused while a run goes); a metadata
                                                 field that fails its check gives 400 with {"error", "fields": {name: msg}}
@@ -34,6 +36,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -41,7 +44,7 @@ import webbrowser
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 from urllib.parse import parse_qs, quote, urlsplit
 
 from .. import __version__, api
@@ -75,6 +78,22 @@ def pick_folder(title: str = "Select a folder", initial: str = "") -> Optional[s
         raise api.UsageError("the folder dialog is not available: " + (proc.stderr.strip().splitlines() or ["?"])[-1])
     path = proc.stdout.strip()
     return str(Path(path)) if path else None
+
+
+_LOOPBACK_ORIGIN = re.compile(r"http://(?:127\.0\.0\.1|localhost):([1-9][0-9]{0,4})")
+
+
+def frame_ancestor_origins(origin: Optional[str]) -> Tuple[str, ...]:
+    """The origins ``--frame-ancestor ORIGIN`` allows to frame the app: the given loopback origin and its twin
+    (127.0.0.1 and localhost on the same port); none for None. Anything but ``http://127.0.0.1:PORT`` or
+    ``http://localhost:PORT`` is a usage error: the value goes into a response header."""
+    if origin is None:
+        return ()
+    m = _LOOPBACK_ORIGIN.fullmatch(origin)
+    if not m or int(m.group(1)) > 65535:
+        raise api.UsageError(f"--frame-ancestor must be http://127.0.0.1:PORT or http://localhost:PORT "
+                             f"(PORT 1 to 65535, nothing after it), not {origin!r}")
+    return (f"http://127.0.0.1:{m.group(1)}", f"http://localhost:{m.group(1)}")
 
 
 def default_output(input_dir: str) -> str:
@@ -275,7 +294,8 @@ class AppHandler(Handler):
             if segs[:2] == ["api", "fix"]:
                 return self._fix(method, segs[2:])
             if segs == ["api", "ping"]:
-                return self._json({"app": "polaroid-app", "version": __version__, "pid": os.getpid()})
+                return self._json({"app": "polaroid-app", "version": __version__, "pid": os.getpid(),
+                                   "frame_ancestors": list(self.frame_ancestors)})
             if segs == ["api", "home"]:
                 return self._json(st.home())
             if segs in (["api", "home", "cover"], ["api", "home", "export"]):
@@ -362,32 +382,39 @@ class AppHandler(Handler):
         self._send(HTTPStatus.OK, path.read_bytes(), CONTENT_TYPES.get(path.suffix, "application/octet-stream"))
 
 
-def make_server(state: AppState, port: int = 0) -> ThreadingHTTPServer:
-    """HTTP server for ``state`` on 127.0.0.1 (port 0 picks a free one). Not started."""
-    handler = type("BoundAppHandler", (AppHandler,), {"state": state})
+def make_server(state: AppState, port: int = 0, *, frame_ancestor: Optional[str] = None) -> ThreadingHTTPServer:
+    """HTTP server for ``state`` on 127.0.0.1 (port 0 picks a free one). Not started. ``frame_ancestor``: one more
+    loopback origin that may frame the pages (see :func:`frame_ancestor_origins`)."""
+    handler = type("BoundAppHandler", (AppHandler,),
+                   {"state": state, "frame_ancestors": frame_ancestor_origins(frame_ancestor)})
     srv = LocalServer(("127.0.0.1", port), handler)
     srv.daemon_threads = True
     return srv
 
 
 def serve(state: Optional[AppState] = None, port: int = 8780, *, open_browser: bool = True, announce=print,
-          path: str = "/", fallback: bool = False) -> None:
-    """Run until interrupted. With ``fallback`` a busy ``port`` is replaced by any free one."""
+          path: str = "/", fallback: bool = False, frame_ancestor: Optional[str] = None,
+          prepare: Optional[Callable[[], None]] = None) -> None:
+    """Run until interrupted. With ``fallback`` a busy ``port`` is replaced by any free one. ``prepare`` runs once
+    the port is bound and before the address is announced: a launch that cannot serve has changed nothing."""
     state = state or AppState()
     try:
-        srv = make_server(state, port)
+        srv = make_server(state, port, frame_ancestor=frame_ancestor)
     except OSError:
         if not fallback:
             raise
-        srv = make_server(state, 0)
-    url = f"http://127.0.0.1:{srv.server_address[1]}{path}"
-    announce(f"polaroid app: {url}  (Ctrl+C to stop)")
-    if open_browser:
-        webbrowser.open(url)
+        srv = make_server(state, 0, frame_ancestor=frame_ancestor)
     try:
-        srv.serve_forever()
-    except KeyboardInterrupt:
-        pass
+        if prepare:
+            prepare()
+        url = f"http://127.0.0.1:{srv.server_address[1]}{path}"
+        announce(f"polaroid app: {url}  (Ctrl+C to stop)")
+        if open_browser:
+            webbrowser.open(url)
+        try:
+            srv.serve_forever()
+        except KeyboardInterrupt:
+            pass
     finally:
         srv.server_close()
         state.shutdown()

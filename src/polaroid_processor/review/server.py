@@ -375,6 +375,7 @@ class ReviewApp:
 class Handler(BaseHTTPRequestHandler):
     server_version = "polaroid-review"
     app: ReviewApp   # set on the subclass by make_server
+    frame_ancestors: Tuple[str, ...] = ()   # extra origins that may frame the pages (the app's --frame-ancestor)
 
     def log_message(self, fmt, *args):  # quiet by default; -v shows requests
         log.debug("%s %s", self.address_string(), fmt % args)
@@ -386,10 +387,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "SAMEORIGIN")
-        self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
+        if not self.frame_ancestors:      # else end_headers sends the policy
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
         self.end_headers()
         self.wfile.write(body)
+
+    def end_headers(self) -> None:
+        """With extra frame ancestors every response names them, also those the stdlib writes itself (an unknown
+        method, a request it cannot parse). No X-Frame-Options then: it cannot name another origin."""
+        if self.frame_ancestors:
+            self.send_header("Content-Security-Policy",
+                             " ".join(("frame-ancestors 'self'", *self.frame_ancestors)))
+        super().end_headers()
 
     def _json(self, obj: Any, status: int = 200) -> None:
         self._send(status, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")

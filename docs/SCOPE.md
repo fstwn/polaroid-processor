@@ -854,3 +854,27 @@ The v0.3 round is complete: app slices 1 to 4 and detector steps D1 to D3, all p
 - **Skill:** the installed copy in `~/.claude/skills/polaroid-processor/` was refreshed from the repo (the `size_repair` paragraph from D3).
 - **User to do:** restart the app (port 8780) so that it runs 0.3.0, rerun Detect on `999999_Polaroids_Misc_2010er`, export again where wanted.
 - **Follow-ups seen, not filed:** the grid page keeps polling a stopped server without backoff; native form widgets in dark mode have no `color-scheme` (the user's call); 6 of 41 flatbed labels still miss (`known_failure`): 22, 23 and 35 on their untouched bottom sides (0.204 to 0.224 mm), one white frame on its left side (0.21 mm), and the curled or curved prints 33 and 34 (by decision, no edge to move to).
+
+## Frame ancestor for mes-dash, and a fixed export format (2026-12-13)
+
+Request from the mes-dash coordinator session (spec in the mes-dash repo, `.scratch/controls/polaroid-frame-ancestor-spec.md`): the dashboard starts `polaroid app` as a supervised child process and shows it in an iframe. Today every response carries `X-Frame-Options: SAMEORIGIN` and `Content-Security-Policy: frame-ancestors 'self'` (`review/server.py`, `Handler._send`), so the browser refuses the frame. Agreed with mes-dash and the user:
+
+1. **Option** `--frame-ancestor <origin>` for `polaroid app`, `polaroid review` and `python -m polaroid_processor.app` (they share `launch()`). One value. Accepted only as `http://127.0.0.1:<port>` or `http://localhost:<port>`, port 1 to 65535, no path, no trailing slash, no other host or scheme; anything else is a usage error at start (exit 2).
+2. **Headers:** with the option, every response sends `Content-Security-Policy: frame-ancestors 'self' http://127.0.0.1:<port> http://localhost:<port>` (the given origin and its loopback twin) and no `X-Frame-Options`. Without the option, the headers stay exactly as today. Host and Origin checks are unchanged.
+3. **No reuse:** with the option, the launch does not hand over to an app already answering on the port; a busy port is a start error (exit 2), never a silent exit 0. Without the option, reuse stays as today.
+4. **Detection:** `--help` lists the option; `/api/ping` gains `"frame_ancestors"`: the list of allowed extra origins (both twins), empty without the option.
+5. **Not wanted:** no login or token in the app, no MCP change.
+6. **Fixed export format (user: "Fixed format value"):** the export key and export base use a constant `EXPORT_FORMAT = "0.3.0"` in place of `__version__`, so exports made by 0.3.0 stay current after the bump and a later version bump no longer makes every export outdated. Change `EXPORT_FORMAT` only when the rendered pixels or the file layout change. The Software tag keeps the package version (a re-rendered file says 0.3.1, an untouched one 0.3.0). The manifest's `tool` field, `/api/ping` and the home page's cache stamp keep the package version.
+7. **Release:** 0.3.1, then the mes-dash coordinator is told the version.
+
+### Frame ancestor and fixed export format: status (2026-12-14)
+
+Built as decided above. Implementer report: `.dev/frame/impl-report.md`.
+
+- **Headers:** `Handler.frame_ancestors` (empty by default). Without the option `_send` sends the two headers as before; with it `end_headers` adds the one CSP, so the stdlib's own `send_error` answers (501 for HEAD/PUT/OPTIONS) carry it too. The CSP order is fixed: 127.0.0.1, then localhost. The standalone review server keeps today's headers; the CLI does not reach it.
+- **Validation:** `frame_ancestor_origins()` in `app/server.py`, strict (lower case, no leading zero in the port); only the two rebuilt origins enter the header. Exit 2 on all three entry points; `python -m polaroid_processor.app` now prints `error: ...` and returns 2 for a usage error instead of a traceback.
+- **Launch:** with the option no hand-over and no free-port fallback (also without `--port`); `--port 0` still picks a free port. The port is now bound before any folder is opened, for every launch (`serve(prepare=...)`), so a busy port no longer updates the recent list or creates an output folder. One order change: a busy port plus a bad folder reports the port (exit 2 either way).
+- **Export key:** `EXPORT_FORMAT = "0.3.0"` in both payloads of `Settings._key`; the pinned key tests pass unchanged, so 0.3.0 exports stay current. A test shows the keys do not move with `__version__` and do move with `EXPORT_FORMAT`.
+- **Proof:** `tests/test_app_frame.py` (headers on 15 response kinds with and without the option, 21 bad values on three entry points, twins, ping, no reuse, busy port leaves the folders alone); they fail on the old code except the two "as before" guards. Coordinator browser check (ports 8811 to 8813): the app shows in a frame on 127.0.0.1:8812 and localhost:8812, no console errors; a page on 8813 is blocked with the CSP message; `/fix` and a 403 carry the CSP; `/api/ping` gives 0.3.1 and both origins.
+- **Review** (read-only, two rounds): "ready to commit", no bugs. Round 1's one finding (folders opened before the bind) was fixed in round 2.
+- **Full suite** (`-m "scans or not scans"`, rollerroids): 980 passed, 40 skipped, 10 xfailed, 0 failed, in 35 min. The code, tests and README had the same hash before and after the run.

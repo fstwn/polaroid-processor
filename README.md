@@ -69,6 +69,8 @@ A local app (stdlib server on `127.0.0.1`, plain JavaScript, no extra dependenci
 
 `polaroid review OUTPUT [--all] [--port N] [--no-browser]` opens the app on that project; the grid starts on "To review" (scans that need review and failed scans), with `--all` on "All". `--author NAME` sets the author recorded with fixes made in the app (only when this command starts the app; a running app keeps its own); `--export` is ignored (use the Export button). `polaroid app` and `polaroid review` reuse an app that already runs on the port (default 8780, or a free one when that is busy and no `--port` is given): the browser opens on it and on the project, and no second server starts. A run in the running app is never stopped for that; the app stays on its project.
 
+**In a frame.** By default no other page may show the app in a frame. `--frame-ancestor http://127.0.0.1:PORT` (or `http://localhost:PORT`; nothing after the port) lets the page on that local port do so, under either of the two names; any other value stops the start (exit code 2). With the option no running app is reused, and a busy port stops the start (exit code 2), with or without `--port`. `/api/ping` lists the allowed origins in `frame_ancestors`.
+
 ## How it works
 
 1. **Detect** the print outline at reduced resolution. The holder is near-black and flat; every frame type has pixels brighter than the holder noise. Each edge is scanned from outside inward, averaged over long segments, and the edge is the first sharp step into a stable plateau. Holder rim lines, dust and flare-lit gaps are rejected. A consensus line fit per side gives the four corners. Where the holder rim touches the print, the side is refit on the print edge behind the rim so that it runs parallel to the opposite side.
@@ -163,8 +165,8 @@ The `--window-*` options fix the photo window and need the photo crop on in that
 ### `app` and `review`
 
 ```bash
-polaroid app [FOLDER...] [--port N] [--no-browser]
-polaroid review OUTPUT [--all] [--port N] [--author NAME] [--no-browser]
+polaroid app [FOLDER...] [--port N] [--no-browser] [--frame-ancestor ORIGIN]
+polaroid review OUTPUT [--all] [--port N] [--author NAME] [--no-browser] [--frame-ancestor ORIGIN]
 ```
 
 `app` starts the [web app](#web-app); each `FOLDER` becomes a project (an output folder with a manifest opens as it is). `review` opens the app on one output folder, with the grid on "To review" (needs review and failed), or on "All" with `--all`. The app has a light and a dark theme: Light / Dark / System in the header, remembered in the browser for all projects; System (the default) follows the system setting. The fix page follows the same choice. Both start a local stdlib server on `127.0.0.1` (no network access, no extra dependencies) and open the browser, or reuse the app that already runs. When they start the server they block until it is stopped (Ctrl+C); when an app already runs they open the browser on it and return at once. The fix page of the app shows each scan as a 3x3 grid: the four corners and the four edge midpoints as 480 px tiles of the original pixels (contrast-stretched when dark), and an overview in the middle. The green line is the current outline.

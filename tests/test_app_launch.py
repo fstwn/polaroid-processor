@@ -152,6 +152,7 @@ def served(monkeypatch):
     calls = []
 
     def fake_serve(state, port, **kw):
+        kw.pop("prepare")()      # the real one runs it once the port is bound
         calls.append({"state": state, "port": port, **kw})
 
     monkeypatch.setattr(launch_mod, "serve", fake_serve)

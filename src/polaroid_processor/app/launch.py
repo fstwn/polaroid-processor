@@ -8,7 +8,7 @@ import webbrowser
 from typing import Optional, Sequence
 
 from .. import api
-from .server import AppState, serve
+from .server import AppState, frame_ancestor_origins, serve
 
 DEFAULT_PORT = 8780
 
@@ -41,14 +41,19 @@ def running(port: int) -> bool:
 
 def launch(paths: Sequence[str] = (), *, output: Optional[str] = None, port: Optional[int] = None,
            open_browser: bool = True, author: str = "human", config: Optional[str] = None,
-           filter_name: Optional[str] = None, announce=print) -> int:
+           filter_name: Optional[str] = None, frame_ancestor: Optional[str] = None, announce=print) -> int:
     """Open the app on ``output`` (an existing output folder) or on ``paths`` (scan folders become projects, the
     first one is opened; an output folder with a manifest opens as it is). An app that already runs on the port
     (default 8780) is reused: the browser opens on it and on that project; no second server starts. Without an
-    explicit ``port`` a busy default port is replaced by a free one."""
+    explicit ``port`` a busy default port is replaced by a free one (not with ``frame_ancestor``, see below). The
+    folders are opened only once the port is bound.
+
+    ``frame_ancestor`` (a loopback origin) lets that page frame the app. A running app cannot take it on, so none
+    is reused then, and a busy port is an error, also the default one: the caller expects the app on that port."""
+    framed = bool(frame_ancestor_origins(frame_ancestor))      # a bad value fails before anything is touched
     wanted = DEFAULT_PORT if port is None else port
     path = "/" + (f"?filter={filter_name}" if filter_name else "")
-    if wanted and running(wanted):
+    if not framed and wanted and running(wanted):
         base = f"http://127.0.0.1:{wanted}"
         _open_on_running(wanted, paths, output, announce)
         announce(f"polaroid app is already running: {base}{path}")
@@ -58,18 +63,26 @@ def launch(paths: Sequence[str] = (), *, output: Optional[str] = None, port: Opt
             webbrowser.open(base + path)
         return 0
     state = AppState(config, author=author)
-    if output:
-        state.open_project(output=output)
-    for i, folder in enumerate(paths):
-        try:
-            state.open_path(folder) if i == 0 else state.add_path(folder)
-        except (api.UsageError, ValueError) as e:
-            if len(paths) == 1:
-                raise
-            announce(f"skipped {folder}: {e}")
+    bound = []
+
+    def open_folders() -> None:
+        bound.append(True)
+        if output:
+            state.open_project(output=output)
+        for i, folder in enumerate(paths):
+            try:
+                state.open_path(folder) if i == 0 else state.add_path(folder)
+            except (api.UsageError, ValueError) as e:
+                if len(paths) == 1:
+                    raise
+                announce(f"skipped {folder}: {e}")
+
     try:
-        serve(state, wanted, open_browser=open_browser, announce=announce, path=path, fallback=port is None)
+        serve(state, wanted, open_browser=open_browser, announce=announce, path=path,
+              fallback=port is None and not framed, frame_ancestor=frame_ancestor, prepare=open_folders)
     except OSError as e:
+        if bound:      # not the port: a folder could not be opened
+            raise
         raise api.UsageError(f"port {wanted} is not available: {e}") from None
     return 0
 

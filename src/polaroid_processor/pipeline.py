@@ -48,6 +48,9 @@ PHOTO_BLEED_MM = 0.3
 PHOTO_DIR = "photo"
 METADATA_SKIPPED = "metadata_not_updated"      # scan warning: a file's headers could not be rewritten (retried next run)
 SOFTWARE = f"polaroid-processor {__version__}"      # the Software tag of every export
+# The export key and export base use this, not the package version, so a release does not make every export outdated.
+# Change it only when the rendered pixels or the file layout change.
+EXPORT_FORMAT = "0.3.0"
 
 
 # --------------------------------------------------------------------------- settings
@@ -148,7 +151,7 @@ class Settings:
              base: bool = False) -> str:
         if valid_item(item) and item.get("kind") == "other":
             # exported exactly as drawn: margin, flatten, shadows, curves and the photo crop do not enter it
-            payload = {"v": __version__, "derivatives": [asdict(d) for d in self.derivatives],
+            payload = {"v": EXPORT_FORMAT, "derivatives": [asdict(d) for d in self.derivatives],
                        "interpolation": self.interpolation, "tiff_compression": self.tiff_compression,
                        "overlay": self.overlay, "quad": np.round(quad, 2).tolist(),
                        "item": [item["kind"], None if base else item.get("scan_ppi")]}      # the base: the ppi only retags
@@ -156,7 +159,7 @@ class Settings:
                 payload["px_per_mm"] = px_per_mm
             return hashlib.sha1(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
         payload = {
-            "v": __version__,
+            "v": EXPORT_FORMAT,
             "margin_mm": self.margin_mm,
             "derivatives": [asdict(d) for d in self.derivatives],
             "interpolation": self.interpolation,

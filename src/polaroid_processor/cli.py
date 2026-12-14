@@ -165,7 +165,8 @@ def _announce(m: str) -> None:
 def cmd_app(a) -> int:
     from .app import launch
 
-    return launch(a.folders, port=a.port, open_browser=not a.no_browser, config=a.config, announce=_announce)
+    return launch(a.folders, port=a.port, open_browser=not a.no_browser, config=a.config,
+                  frame_ancestor=a.frame_ancestor, announce=_announce)
 
 
 def cmd_review(a) -> int:
@@ -176,7 +177,7 @@ def cmd_review(a) -> int:
     if a.export:
         print("note: --export is ignored here; the app has an Export button", file=sys.stderr)
     return launch(output=a.output, port=a.port, open_browser=not a.no_browser, author=a.author,
-                  filter_name=None if a.all else "review", announce=_announce)
+                  filter_name=None if a.all else "review", frame_ancestor=a.frame_ancestor, announce=_announce)
 
 
 # --------------------------------------------------------------------------- parser
@@ -184,6 +185,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="polaroid", description="Detect, crop and rectify scans of instant prints.")
     p.add_argument("--version", action="version", version=f"polaroid-processor {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    def frame_ancestor(sp):
+        sp.add_argument("--frame-ancestor", metavar="ORIGIN",
+                        help="let this page show the app in a frame: http://127.0.0.1:PORT or http://localhost:PORT "
+                             "(no running app is reused; a busy port is an error)")
 
     def common(sp):
         sp.add_argument("--json", action="store_true", help="one JSON object per line on stdout")
@@ -304,6 +310,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--port", type=int, help="port on 127.0.0.1 (default 8780, or a free one when that is busy)")
     sp.add_argument("--no-browser", action="store_true", help="do not open the page in the browser")
     sp.add_argument("--config", help="user data file (default %%APPDATA%%/polaroid-processor/app.json)")
+    frame_ancestor(sp)
     common(sp)
     sp.set_defaults(fn=cmd_app)
 
@@ -314,6 +321,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--author", default="human", help="author recorded with each fix (default human)")
     sp.add_argument("--export", action="store_true", help="ignored; the app has an Export button")
     sp.add_argument("--no-browser", action="store_true", help="do not open the page in the browser")
+    frame_ancestor(sp)
     common(sp)
     sp.set_defaults(fn=cmd_review)
     return p
