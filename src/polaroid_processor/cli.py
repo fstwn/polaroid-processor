@@ -307,7 +307,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("app", help="local web app: projects, runs, review grid, drag-to-fix, export")
     sp.add_argument("folders", nargs="*", help="scan folders to make projects of; an output folder opens as it is")
-    sp.add_argument("--port", type=int, help="port on 127.0.0.1 (default 8780, or a free one when that is busy)")
+    sp.add_argument("--port", type=int, help="port on 127.0.0.1 and [::1] (default 8780, or a free one when that is busy)")
     sp.add_argument("--no-browser", action="store_true", help="do not open the page in the browser")
     sp.add_argument("--config", help="user data file (default %%APPDATA%%/polaroid-processor/app.json)")
     frame_ancestor(sp)
@@ -317,7 +317,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("review", help="open the app on an output folder (drag outlines onto the print edge)")
     sp.add_argument("output", help="output folder holding the manifest")
     sp.add_argument("--all", action="store_true", help="start on 'All' (default: the grid starts on 'To review': needs review and failed)")
-    sp.add_argument("--port", type=int, help="port on 127.0.0.1 (default 8780, or a free one when that is busy)")
+    sp.add_argument("--port", type=int, help="port on 127.0.0.1 and [::1] (default 8780, or a free one when that is busy)")
     sp.add_argument("--author", default="human", help="author recorded with each fix (default human)")
     sp.add_argument("--export", action="store_true", help="ignored; the app has an Export button")
     sp.add_argument("--no-browser", action="store_true", help="do not open the page in the browser")

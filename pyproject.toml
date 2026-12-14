@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "polaroid-processor"
-version = "0.3.1"
+version = "0.3.2"
 description = "Detect, crop and rectify high-resolution flatbed scans of instant prints."
 readme = "README.md"
 license = { file = "LICENSE" }

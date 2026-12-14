@@ -46,7 +46,7 @@ def launch(paths: Sequence[str] = (), *, output: Optional[str] = None, port: Opt
     first one is opened; an output folder with a manifest opens as it is). An app that already runs on the port
     (default 8780) is reused: the browser opens on it and on that project; no second server starts. Without an
     explicit ``port`` a busy default port is replaced by a free one (not with ``frame_ancestor``, see below). The
-    folders are opened only once the port is bound.
+    folders are opened only once the port is bound, on 127.0.0.1 and [::1]; either one busy counts as busy.
 
     ``frame_ancestor`` (a loopback origin) lets that page frame the app. A running app cannot take it on, so none
     is reused then, and a busy port is an error, also the default one: the caller expects the app on that port."""

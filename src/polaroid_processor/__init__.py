@@ -1,6 +1,6 @@
 """Detect, crop and rectify high-resolution flatbed scans of instant prints."""
 
-__version__ = "0.3.1"
+__version__ = "0.3.2"
 
 from .detection import Detection, DetectionError, DetectParams, detect  # noqa: E402,F401
 from .formats import FORMATS, PrintFormat, match_format  # noqa: E402,F401

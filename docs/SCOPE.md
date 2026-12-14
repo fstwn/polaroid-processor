@@ -878,3 +878,30 @@ Built as decided above. Implementer report: `.dev/frame/impl-report.md`.
 - **Proof:** `tests/test_app_frame.py` (headers on 15 response kinds with and without the option, 21 bad values on three entry points, twins, ping, no reuse, busy port leaves the folders alone); they fail on the old code except the two "as before" guards. Coordinator browser check (ports 8811 to 8813): the app shows in a frame on 127.0.0.1:8812 and localhost:8812, no console errors; a page on 8813 is blocked with the CSP message; `/fix` and a 403 carry the CSP; `/api/ping` gives 0.3.1 and both origins.
 - **Review** (read-only, two rounds): "ready to commit", no bugs. Round 1's one finding (folders opened before the bind) was fixed in round 2.
 - **Full suite** (`-m "scans or not scans"`, rollerroids): 980 passed, 40 skipped, 10 xfailed, 0 failed, in 35 min. The code, tests and README had the same hash before and after the run.
+
+## IPv6 loopback and a fixed start line (2026-12-14)
+
+Request from the mes-dash coordinator session (spec in the mes-dash repo, `.scratch/controls/polaroid-ipv6-loopback-spec.md`), approved by the user there and here ("Yes, start it"). Why: mes-dash frames the app as `http://localhost:<port>/`; browsers try `[::1]` first for `localhost`, and the app listens on `127.0.0.1` only, so another local program on `[::1]:<port>` is shown in the frame instead of the app (reproduced by the mes-dash review in Chromium, 3 of 3 loads).
+
+1. **Both loopback addresses, always:** `polaroid app` and `polaroid review` (and `python -m polaroid_processor.app`) listen on `127.0.0.1:<port>` and `[::1]:<port>`, one port, one process, with or without `--frame-ancestor`. The `[::1]` socket is IPv6-only (`IPV6_V6ONLY`) and exclusive on Windows like the IPv4 one. No other addresses (no `0.0.0.0`, no `::`). The standalone review server (`review.server.make_server`, not reached by the CLI) stays as it is.
+2. **Busy is an error:** if either address is busy, the start fails with exit 2 ("port N is not available"), and both are bound before any folder is opened (`prepare`). The reuse of a running app (without `--frame-ancestor`) is unchanged.
+3. **Port choice:** with `--port 0` or the default-port fallback, the app takes a port that is free on both addresses (retry), so both always share one port.
+4. **No IPv6 loopback:** when `[::1]` cannot be bound because the address is not available (EADDRNOTAVAIL, EAFNOSUPPORT, their Windows codes, or no IPv6 in Python), the app serves `127.0.0.1` only and prints one line on stderr. Any other error on `[::1]` (in use, access denied) is exit 2.
+5. **Host and Origin checks:** unchanged; `[::1]:<port>` is not accepted as Host (a browser sends `localhost:<port>`).
+6. **Start line is a contract:** the prefix `polaroid app: http://127.0.0.1:<port>/` stays exactly as it is (the suffix `  (Ctrl+C to stop)` and a query for a filter stay too) and is printed only after both binds succeeded. mes-dash reads it from its child to know the app serves. A note in the code says so; changing it needs mes-dash told first.
+7. **Detection:** `/api/ping` gains `"listen"`: the addresses actually bound, `["127.0.0.1", "::1"]` or `["127.0.0.1"]`.
+8. **Not changed:** `--frame-ancestor`, the CSP header, the MCP server.
+9. **Release:** 0.3.2. Exports stay current (`EXPORT_FORMAT` is unchanged). mes-dash is told the version, commit and the detection.
+
+### IPv6 loopback: status (2026-12-14)
+
+Built as decided above. Implementer report: `.dev/ipv6/impl-report.md`.
+
+- **Servers:** `app/server.py` `LocalServer6` (AF_INET6, `IPV6_V6ONLY` set before the bind, exclusive on Windows through `LocalServer`) and `LoopbackServers`, which holds the pair behind the old single-server API (`server_address`, `serve_forever`, `shutdown`, `server_close`) plus `listen`. The `[::1]` loop runs in a daemon thread; both stop and close on every exit path. If the `[::1]` loop ever dies on an exception, one warning is logged and 127.0.0.1 goes on.
+- **Port choice:** with port 0 (also the default-port fallback) each IPv4 listener whose port is refused on `[::1]` is kept open until the search ends, so the system cannot hand it out again; at most 20 tries, then the last error.
+- **No IPv6:** errno or winerror in EADDRNOTAVAIL, EAFNOSUPPORT, 10049, 10047, or `socket.has_ipv6` false: 127.0.0.1 only, with `warning: [::1] is not available (<reason>); the app serves 127.0.0.1 only` (the reason is the system's text, localized on Windows).
+- **Start line:** byte-identical, printed after both binds and after `prepare`; a code comment names mes-dash as its reader.
+- **Proof:** `tests/test_app_loopback.py` (both addresses on one port, V6ONLY, start line order, Host check on `[::1]`, busy `[::1]` exit 2 with folders untouched, fallback when only `[::1]` is busy, port-0 retry holds the refused ports and gives up, other errno codes stop the start, five "no IPv6" cases, Ctrl+C and a failing `prepare` free both ports, a dead `[::1]` loop is logged); they fail on the old code. Coordinator check (ports 8821 to 8823): `[::1]` and 127.0.0.1 answer on one port, Host `[::1]:<port>` gets 403, the frame on 127.0.0.1:8822 loads the app through `localhost`, a program holding `[::1]:8823` makes the start fail with exit 2, no start line and no settings file.
+- **Review** (read-only, three rounds): "ready to commit", no bugs. Fixed after it: the refused ports were not really held during the search; tests skip cleanly without an AF_INET6 socket; the dead-loop warning.
+- **Test leak found on the way, not fixed here:** `test_app_launch.py::test_a_second_server_cannot_bind_a_busy_port_and_the_default_port_falls_back` leaves its fallback server serving for the rest of the session. The first full run failed because the new dead-loop test patched a class method that this leaked server also ran; the test now patches its own server only. Fixing the leak is a separate small commit.
+- **Full suite** (`-m "scans or not scans"`, rollerroids): 999 passed, 40 skipped, 10 xfailed, 0 failed, in 30 min. The code, tests and README had the same hash before and after the run.

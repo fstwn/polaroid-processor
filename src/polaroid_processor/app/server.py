@@ -1,7 +1,9 @@
 """Local web server of the app.
 
-A stdlib ``http.server`` bound to 127.0.0.1 (host and origin checks, JSON helpers and error
-mapping come from the review server). Pages may be framed only by the app itself, or also by one loopback
+A stdlib ``http.server`` bound to the two loopback addresses, 127.0.0.1 and [::1], on one port
+(:class:`LoopbackServers`; host and origin checks, JSON helpers and error mapping come from the review server). A
+browser tries [::1] first for ``localhost``: with that address left free, another program could answer in the app's
+place. Pages may be framed only by the app itself, or also by one loopback
 origin and its twin (``--frame-ancestor``, see :func:`frame_ancestor_origins`). Routes::
 
     GET  /                                      the page (static files under /static/)
@@ -10,7 +12,8 @@ origin and its twin (``--frame-ancestor``, see :func:`frame_ancestor_origins`). 
     GET  /api/home/export?output=<path>         its export state (exported, outdated), or {"busy": true} during a run
     POST /api/browse                            body {"initial": path}: native folder dialog, {"path": ...}
     GET  /api/ping                              who answers: another launch finds a running app with it;
-                                                "frame_ancestors" lists the extra origins that may frame the pages
+                                                "frame_ancestors" lists the extra origins that may frame the pages,
+                                                "listen" the addresses the app is bound to
     GET  /api/project/settings                  the settings panel's fields of the open project
     POST /api/project/settings                  body: fields to change (refused while a run goes); a metadata
                                                 field that fails its check gives 400 with {"error", "fields": {name: msg}}
@@ -34,15 +37,16 @@ origin and its twin (``--frame-ancestor``, see :func:`frame_ancestor_origins`). 
 """
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
 import webbrowser
 from http import HTTPStatus
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 from urllib.parse import parse_qs, quote, urlsplit
@@ -279,6 +283,7 @@ class AppState:
 class AppHandler(Handler):
     server_version = "polaroid-app"
     state: AppState   # set on the subclass by make_server
+    listen: Tuple[str, ...] = ()   # the addresses bound, set by make_server
 
     def _dispatch(self, method: str, segs: List[str]) -> None:
         st = self.state
@@ -295,7 +300,7 @@ class AppHandler(Handler):
                 return self._fix(method, segs[2:])
             if segs == ["api", "ping"]:
                 return self._json({"app": "polaroid-app", "version": __version__, "pid": os.getpid(),
-                                   "frame_ancestors": list(self.frame_ancestors)})
+                                   "frame_ancestors": list(self.frame_ancestors), "listen": list(self.listen)})
             if segs == ["api", "home"]:
                 return self._json(st.home())
             if segs in (["api", "home", "cover"], ["api", "home", "export"]):
@@ -382,13 +387,112 @@ class AppHandler(Handler):
         self._send(HTTPStatus.OK, path.read_bytes(), CONTENT_TYPES.get(path.suffix, "application/octet-stream"))
 
 
-def make_server(state: AppState, port: int = 0, *, frame_ancestor: Optional[str] = None) -> ThreadingHTTPServer:
-    """HTTP server for ``state`` on 127.0.0.1 (port 0 picks a free one). Not started. ``frame_ancestor``: one more
-    loopback origin that may frame the pages (see :func:`frame_ancestor_origins`)."""
+class LocalServer6(LocalServer):
+    """The [::1] listener. IPv6 only: it never takes IPv4 connections."""
+
+    address_family = socket.AF_INET6
+
+    def server_bind(self):
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        super().server_bind()
+
+
+# "this machine has no IPv6 loopback": the address or the address family is not there (10049, 10047: Windows)
+_NO_IPV6 = {errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT, 10049, 10047}
+PORT_TRIES = 20                # port 0: how often a port free on 127.0.0.1 may turn out to be taken on [::1]
+
+
+def _bind_v6(handler, port: int) -> Tuple[Optional[LocalServer6], Optional[str]]:
+    """The [::1] listener on ``port`` and None, or None and why this machine has no IPv6 loopback. Any other
+    failure to bind is an ``OSError``."""
+    if not socket.has_ipv6:
+        return None, "Python has no IPv6"
+    try:
+        return LocalServer6(("::1", port), handler), None
+    except OSError as e:
+        if e.errno not in _NO_IPV6 and getattr(e, "winerror", None) not in _NO_IPV6:
+            raise
+        return None, str(e)
+
+
+class LoopbackServers:
+    """The app's listeners, 127.0.0.1 and [::1] on one port with one handler, used like one server. ``no_ipv6`` says
+    why there is no [::1] listener (None when there is one). Any other failure to bind [::1] is an ``OSError``."""
+
+    def __init__(self, v4: LocalServer, v6: Optional[LocalServer6], no_ipv6: Optional[str] = None):
+        self.v4, self.v6, self.no_ipv6 = v4, v6, no_ipv6      # bound listeners (see bind)
+        self._stopped = threading.Event()
+        for s in self._servers():
+            s.daemon_threads = True
+
+    @classmethod
+    def bind(cls, handler, port: int) -> "LoopbackServers":
+        """Both listeners on ``port``; with port 0 on one that is free on both."""
+        taken = []      # IPv4 listeners without a [::1] partner: held while trying, so that no port comes twice
+        try:
+            while True:
+                v4 = LocalServer(("127.0.0.1", port), handler)
+                taken.append(v4)
+                try:
+                    v6, no_ipv6 = _bind_v6(handler, v4.server_address[1])
+                except OSError:
+                    if port or len(taken) >= PORT_TRIES:
+                        raise
+                    continue
+                taken.pop()
+                return cls(v4, v6, no_ipv6)
+        finally:
+            for s in taken:
+                s.server_close()
+
+    def _servers(self) -> list:
+        return [self.v4] if self.v6 is None else [self.v4, self.v6]
+
+    @property
+    def server_address(self) -> tuple:
+        return self.v4.server_address
+
+    @property
+    def listen(self) -> Tuple[str, ...]:
+        return tuple(s.server_address[0] for s in self._servers())
+
+    def serve_forever(self) -> None:
+        self._stopped.clear()
+        second = None
+        if self.v6 is not None:
+            second = threading.Thread(target=self._serve_v6, daemon=True)
+            second.start()
+        try:
+            self.v4.serve_forever()
+        finally:
+            if second is not None:
+                self.v6.shutdown()
+                second.join()
+            self._stopped.set()
+
+    def _serve_v6(self) -> None:
+        try:
+            self.v6.serve_forever()
+        except Exception as e:      # 127.0.0.1 goes on; the socket stays held, so no other program gets [::1]
+            log.warning("the [::1] listener stopped (%s: %s); only 127.0.0.1 is served now", type(e).__name__, e)
+
+    def shutdown(self) -> None:
+        """Stop :meth:`serve_forever` (from another thread) and wait until both listeners have stopped."""
+        self.v4.shutdown()
+        self._stopped.wait()
+
+    def server_close(self) -> None:
+        for s in self._servers():
+            s.server_close()
+
+
+def make_server(state: AppState, port: int = 0, *, frame_ancestor: Optional[str] = None) -> LoopbackServers:
+    """HTTP server for ``state`` on 127.0.0.1 and [::1] (port 0 picks a port free on both). Not started.
+    ``frame_ancestor``: one more loopback origin that may frame the pages (see :func:`frame_ancestor_origins`)."""
     handler = type("BoundAppHandler", (AppHandler,),
                    {"state": state, "frame_ancestors": frame_ancestor_origins(frame_ancestor)})
-    srv = LocalServer(("127.0.0.1", port), handler)
-    srv.daemon_threads = True
+    srv = LoopbackServers.bind(handler, port)
+    handler.listen = srv.listen
     return srv
 
 
@@ -396,7 +500,8 @@ def serve(state: Optional[AppState] = None, port: int = 8780, *, open_browser: b
           path: str = "/", fallback: bool = False, frame_ancestor: Optional[str] = None,
           prepare: Optional[Callable[[], None]] = None) -> None:
     """Run until interrupted. With ``fallback`` a busy ``port`` is replaced by any free one. ``prepare`` runs once
-    the port is bound and before the address is announced: a launch that cannot serve has changed nothing."""
+    the port is bound (on both addresses) and before the address is announced: a launch that cannot serve has
+    changed nothing."""
     state = state or AppState()
     try:
         srv = make_server(state, port, frame_ancestor=frame_ancestor)
@@ -405,9 +510,13 @@ def serve(state: Optional[AppState] = None, port: int = 8780, *, open_browser: b
             raise
         srv = make_server(state, 0, frame_ancestor=frame_ancestor)
     try:
+        if srv.no_ipv6:
+            announce(f"warning: [::1] is not available ({srv.no_ipv6}); the app serves 127.0.0.1 only")
         if prepare:
             prepare()
         url = f"http://127.0.0.1:{srv.server_address[1]}{path}"
+        # A contract: mes-dash reads the prefix "polaroid app: http://127.0.0.1:<port>/" from this line to know that
+        # the app it started serves. Tell mes-dash before changing it. It is printed only after both binds.
         announce(f"polaroid app: {url}  (Ctrl+C to stop)")
         if open_browser:
             webbrowser.open(url)
