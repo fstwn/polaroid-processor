@@ -208,6 +208,16 @@ def test_home_is_empty_and_browse_uses_the_dialog(app, src):
     assert app.json("/api/browse", {})[1] == {"path": None}
 
 
+def test_the_home_page_lists_every_project(tmp_path):
+    state = AppState(tmp_path / "app.json")
+    outs = [str(tmp_path / f"out_{i}") for i in range(100)]
+    for out in outs:
+        state.store.touch_project(None, out)
+    assert [p["output"] for p in state.home()["projects"]] == outs[::-1]      # newest first, none dropped
+    state.store.forget_project(outs[0])
+    assert [p["output"] for p in state.home()["projects"]] == outs[:0:-1]
+
+
 def test_open_validates(app, src, tmp_path):
     empty = tmp_path / "empty"
     empty.mkdir()

@@ -9,7 +9,6 @@ from typing import List, Optional
 
 from ..manifest import now
 
-MAX_PROJECTS = 40
 MAX_INPUTS = 12
 
 
@@ -48,7 +47,7 @@ class Store:
 
     # ---- projects --------------------------------------------------------
     def projects(self) -> List[dict]:
-        """Recent projects, newest first: ``{"input": str or None, "output": str, "opened_at": str}``."""
+        """Every project on the list, newest first: ``{"input": str or None, "output": str, "opened_at": str}``."""
         with self._lock:
             return list(self._load().get("projects", []))
 
@@ -65,7 +64,7 @@ class Store:
             entry = {"input": input_dir or (old[0].get("input") if old else None), "output": output, "opened_at": now()}
             if old and old[0].get("settings"):
                 entry["settings"] = old[0]["settings"]       # kept until the project has a manifest of its own
-            data["projects"] = ([entry] + rest)[:MAX_PROJECTS]
+            data["projects"] = [entry] + rest            # no limit: a project leaves the list only when it is removed
             if input_dir:
                 ins = [p for p in data.get("recent_inputs", []) if not same_path(p, input_dir)]
                 data["recent_inputs"] = ([input_dir] + ins)[:MAX_INPUTS]
