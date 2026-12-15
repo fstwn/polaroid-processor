@@ -903,5 +903,16 @@ Built as decided above. Implementer report: `.dev/ipv6/impl-report.md`.
 - **Start line:** byte-identical, printed after both binds and after `prepare`; a code comment names mes-dash as its reader.
 - **Proof:** `tests/test_app_loopback.py` (both addresses on one port, V6ONLY, start line order, Host check on `[::1]`, busy `[::1]` exit 2 with folders untouched, fallback when only `[::1]` is busy, port-0 retry holds the refused ports and gives up, other errno codes stop the start, five "no IPv6" cases, Ctrl+C and a failing `prepare` free both ports, a dead `[::1]` loop is logged); they fail on the old code. Coordinator check (ports 8821 to 8823): `[::1]` and 127.0.0.1 answer on one port, Host `[::1]:<port>` gets 403, the frame on 127.0.0.1:8822 loads the app through `localhost`, a program holding `[::1]:8823` makes the start fail with exit 2, no start line and no settings file.
 - **Review** (read-only, three rounds): "ready to commit", no bugs. Fixed after it: the refused ports were not really held during the search; tests skip cleanly without an AF_INET6 socket; the dead-loop warning.
-- **Test leak found on the way, not fixed here:** `test_app_launch.py::test_a_second_server_cannot_bind_a_busy_port_and_the_default_port_falls_back` leaves its fallback server serving for the rest of the session. The first full run failed because the new dead-loop test patched a class method that this leaked server also ran; the test now patches its own server only. Fixing the leak is a separate small commit.
+- **Test leak found on the way (fixed later in `985bdb1`, see the next section):** `test_app_launch.py::test_a_second_server_cannot_bind_a_busy_port_and_the_default_port_falls_back` leaves its fallback server serving for the rest of the session. The first full run failed because the new dead-loop test patched a class method that this leaked server also ran; the test now patches its own server only. The leak was fixed in a separate small commit.
 - **Full suite** (`-m "scans or not scans"`, rollerroids): 999 passed, 40 skipped, 10 xfailed, 0 failed, in 30 min. The code, tests and README had the same hash before and after the run.
+
+## Project list without a limit, and a test leak fixed (2026-12-15)
+
+The user asked whether the home page shows every project. It did not: the store kept the 40 projects opened last and dropped older ones without notice.
+
+- **Decision (user):** no limit. A project leaves the list only through "Remove from list". Newest first, as before. The limit of 12 recent input folders (the chips) stays.
+- **Unchanged:** only projects opened or added in the app are listed; a folder processed by the CLI or the MCP server appears after it is opened in the app once. The heading still says "Recent projects".
+- **Proof:** `tests/test_app.py::test_the_home_page_lists_every_project` (100 projects, none dropped; a removed one is gone). Commit `1be4789`.
+- **Known, not planned:** the home page looks at every project's folders, so a project on an unplugged network drive can hold the page up for seconds. This was so before; without a limit more such projects can be on the list.
+- **Test leak:** the launch test named in the section above now keeps the server that `serve()` binds, shuts it down and joins its thread. Commit `985bdb1`.
+- **Review** (read-only): "ready to commit" for both, no bugs. **Full suite** over both: 1000 passed, 40 skipped, 10 xfailed, 0 failed, in 33 min, same hash before and after. The version stays 0.3.2, and exports stay current.
