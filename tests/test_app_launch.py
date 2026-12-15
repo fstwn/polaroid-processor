@@ -308,17 +308,26 @@ def test_a_fresh_export_cut_at_a_scale_more_than_half_a_percent_off_is_exported_
 
 
 # --------------------------------------------------------------------------- review of slice 3
-def test_a_second_server_cannot_bind_a_busy_port_and_the_default_port_falls_back(tmp_path):
+def test_a_second_server_cannot_bind_a_busy_port_and_the_default_port_falls_back(tmp_path, monkeypatch):
     from polaroid_processor.app import AppState, make_server
+    from polaroid_processor.app import server as server_mod
     from polaroid_processor.app.server import serve
     first = make_server(AppState(tmp_path / "a.json"), 0)
     port = first.server_address[1]
+    servers, t = [], None
+    real = server_mod.make_server
+
+    def keep(*a, **k):                                           # the servers serve() binds, to stop the one it runs
+        servers.append(real(*a, **k))
+        return servers[-1]
+
     try:
         with pytest.raises(OSError):                             # Windows used to let a second socket share the port
             make_server(AppState(tmp_path / "b.json"), port)
         with pytest.raises(OSError):
             serve(AppState(tmp_path / "c.json"), port, open_browser=False, announce=lambda m: None)
         said = []
+        monkeypatch.setattr(server_mod, "make_server", keep)
         t = threading.Thread(target=serve, args=(AppState(tmp_path / "d.json"), port),
                              kwargs={"open_browser": False, "announce": said.append, "fallback": True}, daemon=True)
         t.start()
@@ -330,6 +339,11 @@ def test_a_second_server_cannot_bind_a_busy_port_and_the_default_port_falls_back
         assert running(port) is False                            # the first one is not an app (nothing serves it)
     finally:
         first.server_close()
+        if t is not None:                                        # stop the fallback app: a server left serving
+            if servers:                                          # would run every later test's patches
+                servers[-1].shutdown()
+            t.join(timeout=10)
+            assert not t.is_alive()
 
 
 @pytest.mark.parametrize("bad", [{"overlay": "false"}, {"web_on": "false"}, {"high_on": 0}, {"overlay": 1}])
